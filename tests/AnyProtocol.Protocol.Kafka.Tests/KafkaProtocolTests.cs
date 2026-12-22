@@ -1,3 +1,5 @@
+using Testcontainers.Kafka;
+using AnyProtocol.Logging.Abstraction;
 using System.Text;
 using AnyProtocol.Abstraction;
 using AnyProtocol.Conformance;
@@ -180,6 +182,98 @@ public sealed class KafkaProtocolTests(KafkaFixture fixture)
 
         await allHandled.Task.WaitAsync(TimeSpan.FromSeconds(20));
         Assert.Equal(2, Volatile.Read(ref handled));
+    }
+
+    [SkippableFact]
+    public async Task Subscription_recovers_after_the_broker_was_unreachable()
+    {
+        fixture.RequireKafka();
+        await using var broker = new KafkaBuilder("confluentinc/cp-kafka:7.6.0").Build();
+        await broker.StartAsync();
+        await using var transport = new KafkaMessagingProtocol(
+            new KafkaProtocolOptions
+            {
+                BootstrapServers = broker.GetBootstrapAddress(),
+                ConsumerConfig = new Dictionary<string, string> { ["session.timeout.ms"] = "6000" }
+            });
+        var bodies = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        await using var subscription = await transport.SubscribeAsync(
+            "orders.outage",
+            (envelope, _) =>
+            {
+                bodies.Enqueue(Encoding.UTF8.GetString(envelope.Body.Span));
+                return ValueTask.CompletedTask;
+            },
+            new SubscriptionOptions { ConsumerGroup = "outage-workers" });
+        await transport.SendAsync("orders.outage", Envelope("before"));
+        await EventuallyAsync(() => bodies.Contains("before"));
+
+        // Longer than the session timeout, so the group expels the consumer.
+        await broker.PauseAsync();
+        await Task.Delay(TimeSpan.FromSeconds(10));
+        await broker.UnpauseAsync();
+        await transport.SendAsync("orders.outage", Envelope("after"));
+
+        await EventuallyAsync(() => bodies.Contains("after"));
+    }
+
+    [SkippableFact]
+    public async Task Consumer_that_fails_fatally_is_recreated()
+    {
+        fixture.RequireKafka();
+        var prefix = $"fenced-{Guid.NewGuid():N}";
+        var logs = new CapturingLogWriterFactory();
+        // Two members with one static identity: the broker fences the older one fatally.
+        KafkaProtocolOptions Options() => new()
+        {
+            BootstrapServers = fixture.BootstrapServers,
+            TopicPrefix = prefix,
+            ConsumerConfig = new Dictionary<string, string> { ["group.instance.id"] = $"{prefix}-member" }
+        };
+        await using var transport = new KafkaMessagingProtocol(Options());
+        transport.Attach(new TransportRuntimeContext(logs));
+        var handled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var group = new SubscriptionOptions { ConsumerGroup = $"{prefix}.workers" };
+        await using var subscription = await transport.SubscribeAsync(
+            "orders.fenced",
+            (_, _) =>
+            {
+                handled.TrySetResult();
+                return ValueTask.CompletedTask;
+            },
+            group);
+
+        await using (var intruder = new KafkaMessagingProtocol(Options()))
+        {
+            await using var other = await intruder.SubscribeAsync(
+                "orders.fenced",
+                static (_, _) => ValueTask.CompletedTask,
+                group);
+            await EventuallyAsync(() => logs.Contains(AnyProtocolLogEvents.SubscriptionFaulted));
+        }
+
+        await transport.SendAsync("orders.fenced", Envelope("after"));
+        await handled.Task.WaitAsync(TimeSpan.FromSeconds(60));
+
+        Assert.True(logs.Contains(AnyProtocolLogEvents.SubscriptionRestarted));
+        await EventuallyAsync(async () =>
+            (await transport.CheckReadinessAsync()).State == TransportReadinessState.Ready);
+    }
+
+    private static TransportEnvelope Envelope(string body)
+        => new(new MessageHeaders(), Encoding.UTF8.GetBytes(body));
+
+    private static Task EventuallyAsync(Func<bool> condition)
+        => EventuallyAsync(() => Task.FromResult(condition()));
+
+    private static async Task EventuallyAsync(Func<Task<bool>> condition)
+    {
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        while (!await condition())
+        {
+            Assert.True(started.Elapsed < TimeSpan.FromSeconds(60), "Timed out.");
+            await Task.Delay(50);
+        }
     }
 
     private static async Task<string> RequestAsync(RequestReplyEngine engine, string value)

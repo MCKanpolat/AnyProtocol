@@ -189,7 +189,7 @@ public abstract class BusConformanceTests
         Assert.Equal(0, probe.AttemptsFor("owned-elsewhere"));
     }
 
-    [SkippableFact(Skip = "Bilinen açık: PR-07")]
+    [SkippableFact]
     public async Task Subscription_survives_a_handler_longer_than_the_poll_interval()
     {
         await using var topology = CreateTopology(new BusTopologySettings());
