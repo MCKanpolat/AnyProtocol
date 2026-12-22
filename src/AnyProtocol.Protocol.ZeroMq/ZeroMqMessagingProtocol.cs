@@ -32,6 +32,9 @@ public sealed class ZeroMqMessagingProtocol :
     private readonly Task _socketLoop;
     private int _disposed;
 
+    // Owned by the socket loop: a message waiting for room in the send pipe.
+    private OutgoingMessage? _unsent;
+
     /// <summary>
     /// Initializes a new instance of the ZeroMqMessagingProtocol class.
     /// </summary>
@@ -120,7 +123,8 @@ public sealed class ZeroMqMessagingProtocol :
         var message = new OutgoingMessage(
             channel,
             _codec.Encode(envelope).ToArray(),
-            completion);
+            completion,
+            cancellationToken);
         await _outbound.Writer.WriteAsync(message, cancellationToken).ConfigureAwait(false);
         await completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
@@ -225,7 +229,7 @@ public sealed class ZeroMqMessagingProtocol :
                 inbound.Bind(_options.RouterEndpoint);
                 outbound.Bind(_options.PublisherEndpoint);
                 _ready.TrySetResult();
-                PollServer(inbound, outbound);
+                Poll(outbound, inbound, frameCount: 3);
             }
             else
             {
@@ -239,7 +243,7 @@ public sealed class ZeroMqMessagingProtocol :
                 inbound.Connect(_options.PublisherEndpoint);
                 inbound.SubscribeToAnyTopic();
                 _ready.TrySetResult();
-                PollClient(outbound, inbound);
+                Poll(outbound, inbound, frameCount: 2);
             }
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
@@ -270,75 +274,80 @@ public sealed class ZeroMqMessagingProtocol :
         return Task.CompletedTask;
     }
 
-    private void PollServer(RouterSocket inbound, PublisherSocket outbound)
+    // The loop never blocks: a full send pipe or a full subscription queue must not stop the
+    // other direction, or handlers waiting to reply would never free the queue.
+    private void Poll(NetMQSocket sender, NetMQSocket receiver, int frameCount)
     {
+        var backlog = new List<PendingDelivery>();
         while (!_stopping.IsCancellationRequested)
         {
-            DrainOutbound(
-                static (socket, message) => socket.SendMoreFrame(message.Channel)
-                    .SendFrame(message.Frame),
-                outbound);
+            DrainOutbound(sender);
+            if (backlog.Count > 0)
+            {
+                backlog.RemoveAll(static delivery => delivery.Target.TryEnqueue(delivery.Envelope));
+                if (backlog.Count > 0)
+                {
+                    // Not reading leaves the pressure to the socket's high watermark.
+                    Thread.Sleep(1);
+                    continue;
+                }
+            }
 
             var message = new NetMQMessage();
-            if (inbound.TryReceiveMultipartMessage(_options.PollInterval, ref message))
+            if (receiver.TryReceiveMultipartMessage(_options.PollInterval, ref message) &&
+                message.FrameCount == frameCount)
             {
-                if (message.FrameCount == 3)
-                {
-                    Dispatch(message[1].ConvertToString(), message[2].ToByteArray());
-                }
+                // A router socket puts the identity of the peer first.
+                Dispatch(
+                    message[frameCount - 2].ConvertToString(),
+                    message[frameCount - 1].ToByteArray(),
+                    backlog);
             }
 
             Thread.Yield();
         }
     }
 
-    private void PollClient(DealerSocket outbound, SubscriberSocket inbound)
+    private void DrainOutbound(NetMQSocket socket)
     {
-        while (!_stopping.IsCancellationRequested)
+        while (_unsent is not null || _outbound.Reader.TryRead(out _unsent))
         {
-            DrainOutbound(
-                static (socket, message) => socket.SendMoreFrame(message.Channel)
-                    .SendFrame(message.Frame),
-                outbound);
-
-            var message = new NetMQMessage();
-            if (inbound.TryReceiveMultipartMessage(_options.PollInterval, ref message))
+            var message = _unsent!;
+            if (message.CancellationToken.IsCancellationRequested)
             {
-                if (message.FrameCount == 2)
+                message.Completion.TrySetCanceled(message.CancellationToken);
+            }
+            else
+            {
+                try
                 {
-                    Dispatch(message[0].ConvertToString(), message[1].ToByteArray());
+                    var frames = new NetMQMessage();
+                    frames.Append(message.Channel);
+                    frames.Append(message.Frame);
+                    if (!socket.TrySendMultipartMessage(TimeSpan.Zero, frames))
+                    {
+                        return;
+                    }
+
+                    message.Completion.TrySetResult();
+                }
+                catch (Exception exception)
+                {
+                    message.Completion.TrySetException(exception);
                 }
             }
 
-            Thread.Yield();
+            _unsent = null;
         }
     }
 
-    private void DrainOutbound<TSocket>(
-        Action<TSocket, OutgoingMessage> sender,
-        TSocket socket)
-    {
-        while (_outbound.Reader.TryRead(out var message))
-        {
-            try
-            {
-                sender(socket, message);
-                message.Completion.TrySetResult();
-            }
-            catch (Exception exception)
-            {
-                message.Completion.TrySetException(exception);
-            }
-        }
-    }
-
-    private void Dispatch(string channel, byte[] frame)
+    private void Dispatch(string channel, byte[] frame, List<PendingDelivery> backlog)
     {
         try
         {
             if (_subscriptions.TryGetValue(channel, out var subscriptions))
             {
-                subscriptions.Dispatch(_codec.Decode(frame), _stopping.Token);
+                subscriptions.Dispatch(_codec.Decode(frame), backlog);
             }
         }
         catch (Exception exception)
@@ -373,6 +382,13 @@ public sealed class ZeroMqMessagingProtocol :
     private void FailPending(Exception exception)
     {
         var failed = 0;
+        if (_unsent is { } unsent)
+        {
+            _unsent = null;
+            failed++;
+            unsent.Completion.TrySetException(exception);
+        }
+
         while (_outbound.Reader.TryRead(out var message))
         {
             failed++;
@@ -395,7 +411,10 @@ public sealed class ZeroMqMessagingProtocol :
     private sealed record OutgoingMessage(
         string Channel,
         byte[] Frame,
-        TaskCompletionSource Completion);
+        TaskCompletionSource Completion,
+        CancellationToken CancellationToken);
+
+    private readonly record struct PendingDelivery(Subscription Target, TransportEnvelope Envelope);
 
     private sealed class SubscriptionSet
     {
@@ -431,7 +450,7 @@ public sealed class ZeroMqMessagingProtocol :
             }
         }
 
-        public void Dispatch(TransportEnvelope envelope, CancellationToken cancellationToken)
+        public void Dispatch(TransportEnvelope envelope, List<PendingDelivery> backlog)
         {
             Subscription[] selected;
             lock (_gate)
@@ -454,11 +473,13 @@ public sealed class ZeroMqMessagingProtocol :
 
             foreach (var subscription in selected)
             {
-                subscription.Enqueue(
-                    new TransportEnvelope(
-                        new MessageHeaders(envelope.Headers),
-                        envelope.Body.ToArray()),
-                    cancellationToken);
+                var copy = new TransportEnvelope(
+                    new MessageHeaders(envelope.Headers),
+                    envelope.Body.ToArray());
+                if (!subscription.TryEnqueue(copy))
+                {
+                    backlog.Add(new PendingDelivery(subscription, copy));
+                }
             }
         }
     }
@@ -467,7 +488,6 @@ public sealed class ZeroMqMessagingProtocol :
     {
         private readonly Channel<TransportEnvelope> _queue;
         private readonly CancellationTokenSource _stopping = new();
-        private readonly CancellationTokenSource _queueWrites = new();
         private readonly Task[] _workers;
         private readonly Func<TransportEnvelope, CancellationToken, ValueTask> _handler;
         private readonly Action<Subscription> _remove;
@@ -509,30 +529,12 @@ public sealed class ZeroMqMessagingProtocol :
 
         public string? ConsumerGroup { get; }
 
-        public void Enqueue(TransportEnvelope envelope, CancellationToken cancellationToken)
+        /// <summary>Returns false only while the subscription accepts messages but has no room.</summary>
+        public bool TryEnqueue(TransportEnvelope envelope)
         {
             lock (_acceptingGate)
             {
-                if (!_accepting)
-                {
-                    return;
-                }
-            }
-
-            if (_queue.Writer.TryWrite(envelope))
-            {
-                return;
-            }
-
-            using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
-                cancellationToken,
-                _queueWrites.Token);
-            try
-            {
-                _queue.Writer.WriteAsync(envelope, linkedCancellation.Token).AsTask().GetAwaiter().GetResult();
-            }
-            catch (OperationCanceledException) when (_queueWrites.IsCancellationRequested)
-            {
+                return !_accepting || _queue.Writer.TryWrite(envelope);
             }
         }
 
@@ -556,7 +558,6 @@ public sealed class ZeroMqMessagingProtocol :
                 }
             }
 
-            _queueWrites.Cancel();
             _remove(this);
             if (pendingAdmissions is not null)
             {
@@ -584,7 +585,6 @@ public sealed class ZeroMqMessagingProtocol :
             finally
             {
                 _stopping.Dispose();
-                _queueWrites.Dispose();
             }
         }
 

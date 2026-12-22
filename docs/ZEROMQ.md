@@ -48,8 +48,11 @@ link.AddClient<IOrders>(client => client.UseProtocol(ProtocolKey.ZeroMq));
 - Publish/subscribe and competing consumer groups are supported.
 - Request/reply and streaming are AnyProtocol emulations.
 - There is no broker persistence, delivery acknowledgement, built-in reconnect state store, or non-destructive client readiness probe.
-- Local subscription queues are bounded and apply backpressure to socket processing rather than
-  silently dropping messages. Size `SubscriptionQueueCapacity` with handler latency and payload
-  size in mind; ZeroMQ remains an at-most-once transport.
+- Local subscription queues are bounded. While one is full the transport stops reading its socket,
+  so pressure reaches ZeroMQ's own high watermark, while replies and other sends keep flowing. Size
+  `SubscriptionQueueCapacity` with handler latency and payload size in mind.
+- A send waits, without blocking the socket loop, while the client's send pipe is full. The server's
+  publisher socket drops messages for a subscriber above `HighWatermark`, which is consistent with
+  at-most-once delivery.
 
 See [Deployment](DEPLOYMENT.md) for endpoint and scaling guidance.
