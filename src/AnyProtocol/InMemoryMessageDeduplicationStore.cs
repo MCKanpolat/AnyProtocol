@@ -24,12 +24,12 @@ public sealed class InMemoryMessageDeduplicationStore : IMessageDeduplicationSto
     public string Name { get; }
 
     /// <inheritdoc />
-    public ValueTask<MessageDeduplicationLease?> TryAcquireAsync(
-        string messageId,
+    public ValueTask<DeduplicationResult> TryAcquireAsync(
+        string key,
         TimeSpan leaseDuration,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
         if (leaseDuration <= TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(leaseDuration));
@@ -39,28 +39,64 @@ public sealed class InMemoryMessageDeduplicationStore : IMessageDeduplicationSto
         while (true)
         {
             var now = _timeProvider.GetUtcNow();
-            if (_entries.TryGetValue(messageId, out var current))
+            if (_entries.TryGetValue(key, out var current))
             {
                 if (current.ExpiresAt > now)
                 {
-                    return ValueTask.FromResult<MessageDeduplicationLease?>(null);
+                    return ValueTask.FromResult(
+                        current.Completed
+                            ? new DeduplicationResult(DeduplicationStatus.Completed)
+                            : new DeduplicationResult(
+                                DeduplicationStatus.InProgress,
+                                RetryAfter: current.ExpiresAt - now));
                 }
 
                 _ = ((ICollection<KeyValuePair<string, Entry>>)_entries).Remove(
-                    new KeyValuePair<string, Entry>(messageId, current));
+                    new KeyValuePair<string, Entry>(key, current));
                 continue;
             }
 
             var lease = new MessageDeduplicationLease(
-                messageId,
+                key,
                 Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant());
             if (_entries.TryAdd(
-                    messageId,
+                    key,
                     new Entry(lease.Token, now.Add(leaseDuration), Completed: false)))
             {
-                return ValueTask.FromResult<MessageDeduplicationLease?>(lease);
+                return ValueTask.FromResult(new DeduplicationResult(DeduplicationStatus.Acquired, lease));
             }
         }
+    }
+
+    /// <inheritdoc />
+    public ValueTask<bool> RenewAsync(
+        MessageDeduplicationLease lease,
+        TimeSpan leaseDuration,
+        CancellationToken cancellationToken = default)
+    {
+        if (leaseDuration <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(leaseDuration));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        while (_entries.TryGetValue(lease.Key, out var current))
+        {
+            var now = _timeProvider.GetUtcNow();
+            if (current.Completed ||
+                current.ExpiresAt <= now ||
+                !string.Equals(current.Token, lease.Token, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            if (_entries.TryUpdate(lease.Key, current with { ExpiresAt = now.Add(leaseDuration) }, current))
+            {
+                return ValueTask.FromResult(true);
+            }
+        }
+
+        return ValueTask.FromResult(false);
     }
 
     /// <inheritdoc />
@@ -75,7 +111,7 @@ public sealed class InMemoryMessageDeduplicationStore : IMessageDeduplicationSto
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        while (_entries.TryGetValue(lease.MessageId, out var current))
+        while (_entries.TryGetValue(lease.Key, out var current))
         {
             if (!string.Equals(current.Token, lease.Token, StringComparison.Ordinal) ||
                 current.ExpiresAt <= _timeProvider.GetUtcNow())
@@ -88,7 +124,7 @@ public sealed class InMemoryMessageDeduplicationStore : IMessageDeduplicationSto
                 ExpiresAt = _timeProvider.GetUtcNow().Add(retention),
                 Completed = true
             };
-            if (_entries.TryUpdate(lease.MessageId, completed, current))
+            if (_entries.TryUpdate(lease.Key, completed, current))
             {
                 return ValueTask.CompletedTask;
             }
@@ -96,7 +132,7 @@ public sealed class InMemoryMessageDeduplicationStore : IMessageDeduplicationSto
 
         return ValueTask.FromException(
             new InvalidOperationException(
-                $"The inbox lease for message '{lease.MessageId}' is no longer owned."));
+                $"The inbox lease '{lease.Key}' is no longer owned."));
     }
 
     /// <inheritdoc />
@@ -105,12 +141,12 @@ public sealed class InMemoryMessageDeduplicationStore : IMessageDeduplicationSto
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (_entries.TryGetValue(lease.MessageId, out var current) &&
+        if (_entries.TryGetValue(lease.Key, out var current) &&
             !current.Completed &&
             string.Equals(current.Token, lease.Token, StringComparison.Ordinal))
         {
             _ = ((ICollection<KeyValuePair<string, Entry>>)_entries).Remove(
-                new KeyValuePair<string, Entry>(lease.MessageId, current));
+                new KeyValuePair<string, Entry>(lease.Key, current));
         }
 
         return ValueTask.CompletedTask;

@@ -27,6 +27,7 @@ Activities are named `anyprotocol {operation}` and use `Producer` for outbound a
 | `anyprotocol.messaging.retries` | `Counter<long>` | `{retry}` |
 | `anyprotocol.messaging.dead_letters` | `Counter<long>` | `{message}` |
 | `anyprotocol.messaging.discarded` | `Counter<long>` | `{message}` |
+| `anyprotocol.inbox.failures` | `Counter<long>` | `{failure}` |
 | `anyprotocol.payload.messages` | `Counter<long>` | `{message}` |
 | `anyprotocol.payload.bytes` | `Counter<long>` | `By` |
 | `anyprotocol.payload.store.duration` | `Histogram<double>` | `s` |
@@ -46,7 +47,8 @@ Completed operations, handler, and dead-letter measurements also use `anyprotoco
 `success`, `fault`, `timeout`, `cancelled`, or `unknown`.
 
 Shutdown measurements use only `anyprotocol.work=admitted`. Transport failures use
-`anyprotocol.transport` and the supplied `anyprotocol.failure` category; callers should keep
+`anyprotocol.transport` and the supplied `anyprotocol.failure` category, inbox failures use
+`anyprotocol.inbox.store` and `anyprotocol.failure`; callers should keep
 failure categories stable and bounded. They do not carry contract or method identifiers.
 
 Contract, method, and transport identifiers are limited to 128 characters. ASCII letters, digits, `.`, `_`, `-`, and `+` are preserved; other characters become `_`; missing values become `unknown`. Do not place tenant IDs, message IDs, user IDs, partition keys, channels containing user data, or other unbounded values into these identifiers.
@@ -123,6 +125,8 @@ RabbitMQ contributes `Ready` only while its connection, channel, and exchange ar
 | 1801 | `SubscriptionRestarted` | Reserved |
 | 1802 | `AcknowledgementRejected` | Kafka and RabbitMQ subscriptions / Warning |
 | 1803 | `TransportCleanupFailed` | RabbitMQ transport / Warning |
+| 1900 | `InboxLeaseLost` | `InboxDeduplicationFilter` / Warning |
+| 1901 | `InboxUpdateFailed` | `InboxDeduplicationFilter` / Warning |
 
 Transports log through the host's `ILogWriterFactory`, which the bus hands to every transport that
 implements `ITransportRuntimeAware`. A transport reports a delivery it could not process with

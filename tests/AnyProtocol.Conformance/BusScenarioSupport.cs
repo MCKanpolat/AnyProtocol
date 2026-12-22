@@ -301,18 +301,24 @@ public sealed class ForeignLeaseStore(IMessageDeduplicationStore inner) : IMessa
 
     public string Name => inner.Name;
 
-    public async ValueTask<MessageDeduplicationLease?> TryAcquireAsync(
-        string messageId,
+    public async ValueTask<DeduplicationResult> TryAcquireAsync(
+        string key,
         TimeSpan leaseDuration,
         CancellationToken cancellationToken = default)
     {
-        if (_seen.TryAdd(messageId, true) && NextOwners.TryDequeue(out var owner))
+        if (_seen.TryAdd(key, true) && NextOwners.TryDequeue(out var owner))
         {
-            await owner(inner, messageId);
+            await owner(inner, key);
         }
 
-        return await inner.TryAcquireAsync(messageId, leaseDuration, cancellationToken);
+        return await inner.TryAcquireAsync(key, leaseDuration, cancellationToken);
     }
+
+    public ValueTask<bool> RenewAsync(
+        MessageDeduplicationLease lease,
+        TimeSpan leaseDuration,
+        CancellationToken cancellationToken = default)
+        => inner.RenewAsync(lease, leaseDuration, cancellationToken);
 
     public ValueTask CompleteAsync(
         MessageDeduplicationLease lease,

@@ -33,10 +33,23 @@ Add `AuthorizationFilter` to the server pipeline and register an `IAuthorization
 ## Inbox deduplication
 
 For at-least-once one-way delivery, add `InboxDeduplicationFilter` to the server pipeline and
-register its named `IMessageDeduplicationStore`. The filter requires `cl-message-id`, suppresses an
-in-flight or completed duplicate, completes the inbox record only after handler success, and releases
-failed work for redelivery. Use `RedisMessageDeduplicationStore` across replicas; the in-memory store
-is process-local and is not a distributed guarantee.
+register its named `IMessageDeduplicationStore`. The filter requires `cl-message-id` and keys the
+record by consumer (consumer group and event type, or contract method) and message ID, so services
+sharing a store never suppress each other.
+
+| Inbox record | Delivery |
+|---|---|
+| Absent or expired lease | Runs the handler and renews the lease every `LeaseDuration / 3` |
+| Completed | Skipped and acknowledged |
+| Leased by another owner | Waits and takes over if that owner disappears |
+
+Only a successful handler completes the record; a failure releases it for redelivery. Waiting does not
+count against the delivery policy, and shutdown gives a waiting message back to the broker.
+`LeaseDuration` (30 seconds) is how soon the message of a crashed worker is taken over, not a limit on
+handler duration. If the record cannot be completed after a successful handler, the message is still
+acknowledged; the failure is logged (`InboxUpdateFailed`) and counted in `anyprotocol.inbox.failures`,
+as is a lease that cannot be renewed (`InboxLeaseLost`). Use `RedisMessageDeduplicationStore` across
+replicas; the in-memory store is process-local and is not a distributed guarantee.
 
 ## MCP is opt-in
 

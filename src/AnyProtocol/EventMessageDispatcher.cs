@@ -36,6 +36,7 @@ internal sealed class EventMessageDispatcher
         EventRegistration registration,
         TransportEnvelope envelope,
         IMessagingProtocol transport,
+        CancellationToken draining,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(registration);
@@ -62,7 +63,8 @@ internal sealed class EventMessageDispatcher
             Invocation = new MessageInvocation(
                 cancellationToken,
                 scope.Resolver,
-                new DispatchState(null, registration, transport))
+                new DispatchState(null, registration, transport),
+                draining: draining)
         };
         context.Items[DiagnosticContext.TransportNameKey] = registration.TransportName;
         await _pipeline(context).ConfigureAwait(false);

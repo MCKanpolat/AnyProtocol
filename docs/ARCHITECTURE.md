@@ -48,8 +48,10 @@ Adapters that depend on .NET 10 hosting or third-party runtime surfaces continue
 
 - Protected server methods cannot start without both `AuthorizationFilter` and an
   `IAuthorizationProvider`.
-- `InboxDeduplicationFilter` acquires a provider-neutral lease, completes it only after handler
-  success, and releases it after failure. In-memory and Redis providers implement the same contract.
+- `InboxDeduplicationFilter` acquires a provider-neutral lease, renews it while the handler runs,
+  completes it only after handler success, and releases it after failure. A delivery whose message is
+  leased elsewhere waits instead of acknowledging. In-memory and Redis providers implement the same
+  contract.
 - `ISchemaRegistry` versions schemas and delegates format-specific compatibility decisions. The
   built-in JSON Schema checker applies conservative backward, forward, and full object-shape rules.
 - Shared transport conformance tests cover send/subscribe, fan-out, competing consumers,
