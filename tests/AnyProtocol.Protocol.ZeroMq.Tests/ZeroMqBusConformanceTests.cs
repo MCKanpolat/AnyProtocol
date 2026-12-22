@@ -26,9 +26,7 @@ public sealed class ZeroMqBusConformanceTests : BusConformanceTests
             .Select(index => service.EchoAsync(new BusRequest($"burst-{index}"), default).AsTask())
             .ToArray();
         // Delivery is at most once, so single calls of the burst may be lost.
-        await ((Task)Task.WhenAll(burst))
-            .WaitAsync(TimeSpan.FromSeconds(30))
-            .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        await Task.WhenAny(Task.WhenAll(burst), Task.Delay(TimeSpan.FromSeconds(30)));
 
         var reply = await service.EchoAsync(new BusRequest("afterwards"), default)
             .AsTask()

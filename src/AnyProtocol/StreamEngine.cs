@@ -303,9 +303,18 @@ public sealed class StreamEngine : IAsyncDisposable
         CancellationToken cancellationToken)
     {
         var correlationId = envelope.Headers[HeaderNames.CorrelationId];
-        if (correlationId is not null && _pending.TryGetValue(correlationId, out var stream))
+        if (correlationId is null || !_pending.TryGetValue(correlationId, out var stream))
+        {
+            return;
+        }
+
+        try
         {
             await stream.Writer.WriteAsync(envelope, cancellationToken).ConfigureAwait(false);
+        }
+        catch (ChannelClosedException)
+        {
+            // The consumer left the stream. An exception here would ask the broker to redeliver.
         }
     }
 }

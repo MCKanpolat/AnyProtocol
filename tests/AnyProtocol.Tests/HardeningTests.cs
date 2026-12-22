@@ -515,6 +515,26 @@ public sealed class HardeningTests
     }
 
     [Fact]
+    public async Task Stream_reply_of_a_departed_consumer_is_dropped_without_an_error()
+    {
+        var transport = new CapturingReplyTransport();
+        await using var engine = new StreamEngine(transport, capacity: 1);
+        var enumerator = engine.StreamAsync("stream", EmptyEnvelope(), Timeout.InfiniteTimeSpan)
+            .GetAsyncEnumerator();
+        var pending = enumerator.MoveNextAsync().AsTask();
+        var request = await transport.Request.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await transport.ReplyAsync(request, sequence: 0);
+        Assert.True(await pending.WaitAsync(TimeSpan.FromSeconds(2)));
+        await transport.ReplyAsync(request, sequence: 1);
+        var blocked = transport.ReplyAsync(request, sequence: 2).AsTask();
+        Assert.False(blocked.IsCompleted);
+
+        await enumerator.DisposeAsync();
+
+        await blocked.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
     public async Task Stream_engine_disposal_cancels_concurrent_startup()
     {
         var transport = new BlockingSubscribeTransport();
@@ -994,6 +1014,49 @@ public sealed class HardeningTests
                         failFirstDisposal
                             ? new IOException("Injected subscription disposal failure.")
                             : null));
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class CapturingReplyTransport : ISendTransport, ISubscriptionTransport
+    {
+        private Func<TransportEnvelope, CancellationToken, ValueTask>? _handler;
+
+        public TaskCompletionSource<TransportEnvelope> Request { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TransportCapabilities Capabilities => TransportCapabilities.None;
+
+        public ValueTask ReplyAsync(TransportEnvelope request, int sequence)
+            => _handler!(
+                new TransportEnvelope(
+                    new MessageHeaders
+                    {
+                        [HeaderNames.CorrelationId] = request.Headers[HeaderNames.CorrelationId],
+                        [HeaderNames.MessageType] = nameof(MessageType.StreamItem),
+                        [HeaderNames.StreamSequence] = sequence.ToString()
+                    },
+                    ReadOnlyMemory<byte>.Empty),
+                CancellationToken.None);
+
+        public ValueTask SendAsync(
+            string channel,
+            TransportEnvelope envelope,
+            CancellationToken cancellationToken = default)
+        {
+            Request.TrySetResult(envelope);
+            return ValueTask.CompletedTask;
+        }
+
+        public ValueTask<ITransportSubscription> SubscribeAsync(
+            string channel,
+            Func<TransportEnvelope, CancellationToken, ValueTask> handler,
+            SubscriptionOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            _handler = handler;
+            return ValueTask.FromResult<ITransportSubscription>(new TestSubscription(static () => { }));
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
