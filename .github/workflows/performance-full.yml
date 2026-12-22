@@ -24,31 +24,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
+      # Single source for the broker credentials: docker compose and --rabbitmq-uri both read them.
+      RABBITMQ_USER: development
+      RABBITMQ_PASSWORD: development-only
       PERFORMANCE_OPERATIONS: ${{ github.event_name == 'schedule' && '10000' || inputs.operations || '1000' }}
       PERFORMANCE_WARMUP: ${{ github.event_name == 'schedule' && '1000' || inputs.warmup || '100' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 11.0.100
+          global-json-file: global.json
       - run: dotnet restore AnyProtocol.slnx
       - run: dotnet build AnyProtocol.slnx -c Release --no-restore
       - name: Start brokers
-        run: docker compose -f samples/docker-compose.yml up -d
-      - name: Wait for brokers
-        run: |
-          timeout 120 sh -c 'until docker compose -f samples/docker-compose.yml exec -T rabbitmq rabbitmq-diagnostics -q ping; do sleep 2; done'
-          timeout 120 sh -c 'until docker compose -f samples/docker-compose.yml exec -T kafka /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1; do sleep 2; done'
-      - name: Dump broker diagnostics
-        if: failure()
-        run: |
-          docker compose -f samples/docker-compose.yml ps -a
-          docker compose -f samples/docker-compose.yml logs --no-color --timestamps rabbitmq
+        run: docker compose -f samples/docker-compose.yml up -d --wait --wait-timeout 180
       - name: Run full matrix with confirmation gate
         run: >-
           dotnet run --project performance/AnyProtocol.LoadTests -c Release --no-build --
           --matrix full
-          --rabbitmq-uri amqp://guest:guest@localhost:5672/
+          --rabbitmq-uri "amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@localhost:5672/"
           --kafka-bootstrap localhost:9092
           --operations "$PERFORMANCE_OPERATIONS"
           --warmup "$PERFORMANCE_WARMUP"
@@ -57,6 +51,11 @@ jobs:
           --confirm-regressions
           --json artifacts/performance/full.json
           --markdown artifacts/performance/full.md
+      - name: Dump broker diagnostics
+        if: failure()
+        run: |
+          docker compose -f samples/docker-compose.yml ps -a
+          docker compose -f samples/docker-compose.yml logs --no-color --timestamps rabbitmq kafka
       - uses: actions/upload-artifact@v7
         if: always()
         with:

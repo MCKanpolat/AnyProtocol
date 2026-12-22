@@ -2,6 +2,7 @@
   <PropertyGroup>
 	<AssemblyName Condition="'$(AssemblyName)' == ''">$([System.String]::Copy('$(MSBuildProjectName)').Replace('AnyProtocol','AnyProtocol'))</AssemblyName>
 	<IsPublishable>false</IsPublishable>
+	<RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>

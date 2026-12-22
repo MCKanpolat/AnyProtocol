@@ -24,6 +24,8 @@
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <InvariantGlobalization>true</InvariantGlobalization>
     <IsPublishable>true</IsPublishable>
+    <!-- Native AOT restores SDK and host specific compiler packages, so a lock file would not be portable. -->
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
   </PropertyGroup>
 
 </Project>

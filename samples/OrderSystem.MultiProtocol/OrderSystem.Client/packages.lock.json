@@ -1,0 +1,120 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "Grpc.Core.Api": {
+        "type": "Transitive",
+        "resolved": "2.85.0",
+        "contentHash": "cpYu/nw/QhwHcRZMJbYD8lEllKrdwYMiDS4U3oH61nhYPUMNkcCcef4ulv11svHvTBThYV+ju332N9bCrfe7cQ=="
+      },
+      "Grpc.Net.Common": {
+        "type": "Transitive",
+        "resolved": "2.85.0",
+        "contentHash": "e+RczhQVHb5MacI1oMTLMK6InZLH22POZcE4gsy5SnolsElLaqhSwEhqm+cF0m4Q1JGmlhjf1nbnKh7sBbjJVg==",
+        "dependencies": {
+          "Grpc.Core.Api": "2.85.0"
+        }
+      },
+      "anyprotocol": {
+        "type": "Project",
+        "dependencies": {
+          "AnyProtocol.Abstraction": "[1.0.0, )",
+          "AnyProtocol.DependencyInjection.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Encoder.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Logging.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Protocol.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Serializer.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Storage.Abstraction": "[1.0.0, )",
+          "CommunityToolkit.Diagnostics": "[8.4.2, )",
+          "CommunityToolkit.HighPerformance": "[8.4.2, )"
+        }
+      },
+      "anyprotocol.abstraction": {
+        "type": "Project"
+      },
+      "anyprotocol.dependencyinjection.abstraction": {
+        "type": "Project"
+      },
+      "anyprotocol.dependencyinjection.microsoft": {
+        "type": "Project",
+        "dependencies": {
+          "AnyProtocol": "[1.0.0, )",
+          "AnyProtocol.Abstraction": "[1.0.0, )",
+          "AnyProtocol.DependencyInjection.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Serializer.Abstraction": "[1.0.0, )"
+        }
+      },
+      "anyprotocol.encoder.abstraction": {
+        "type": "Project",
+        "dependencies": {
+          "AnyProtocol.Abstraction": "[1.0.0, )"
+        }
+      },
+      "anyprotocol.logging.abstraction": {
+        "type": "Project"
+      },
+      "anyprotocol.protocol.abstraction": {
+        "type": "Project",
+        "dependencies": {
+          "AnyProtocol.Abstraction": "[1.0.0, )"
+        }
+      },
+      "anyprotocol.protocol.grpc": {
+        "type": "Project",
+        "dependencies": {
+          "AnyProtocol": "[1.0.0, )",
+          "AnyProtocol.Protocol.Abstraction": "[1.0.0, )",
+          "Grpc.Net.Client": "[2.85.0, )"
+        }
+      },
+      "anyprotocol.protocol.rest": {
+        "type": "Project",
+        "dependencies": {
+          "AnyProtocol": "[1.0.0, )",
+          "AnyProtocol.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Protocol.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Serializer.Abstraction": "[1.0.0, )"
+        }
+      },
+      "anyprotocol.serializer.abstraction": {
+        "type": "Project"
+      },
+      "anyprotocol.serializer.textjson": {
+        "type": "Project",
+        "dependencies": {
+          "AnyProtocol.Serializer.Abstraction": "[1.0.0, )"
+        }
+      },
+      "anyprotocol.storage.abstraction": {
+        "type": "Project"
+      },
+      "ordersystem.contracts": {
+        "type": "Project",
+        "dependencies": {
+          "AnyProtocol.Abstraction": "[1.0.0, )"
+        }
+      },
+      "CommunityToolkit.Diagnostics": {
+        "type": "CentralTransitive",
+        "requested": "[8.4.2, )",
+        "resolved": "8.4.2",
+        "contentHash": "WC0fk3A49gk6kWjhSZ8CDgPkv+wPHGhMFxUrKRlLtzUYXRFOdTDQ4RsEkZnI9ApO7eJh6nqT2MFmwFptpMs7aw=="
+      },
+      "CommunityToolkit.HighPerformance": {
+        "type": "CentralTransitive",
+        "requested": "[8.4.2, )",
+        "resolved": "8.4.2",
+        "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
+      },
+      "Grpc.Net.Client": {
+        "type": "CentralTransitive",
+        "requested": "[2.85.0, )",
+        "resolved": "2.85.0",
+        "contentHash": "BPMA5mb96ihVQfXTuIUpC1aie2I0ODBD6QCc0UXYS5zQMK6sJW5yck8NZ2ffvGHfOanWyn2Yg0tJbYY3nV+zIw==",
+        "dependencies": {
+          "Grpc.Net.Common": "2.85.0"
+        }
+      }
+    }
+  }
+}
