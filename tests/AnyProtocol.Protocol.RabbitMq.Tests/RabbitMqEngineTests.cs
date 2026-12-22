@@ -4,8 +4,8 @@ using AnyProtocol.Protocol.Abstraction;
 
 namespace AnyProtocol.Protocol.RabbitMq.Tests;
 
+[Collection(RabbitMqCollection.Name)]
 public sealed class RabbitMqEngineTests(RabbitMqFixture fixture)
-    : IClassFixture<RabbitMqFixture>
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
 

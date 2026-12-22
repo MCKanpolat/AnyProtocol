@@ -3,8 +3,8 @@ using AnyProtocol.Protocol.Abstraction;
 
 namespace AnyProtocol.Protocol.RabbitMq.Tests;
 
+[Collection(RabbitMqCollection.Name)]
 public sealed class RabbitMqSubscriptionTests(RabbitMqFixture fixture)
-    : IClassFixture<RabbitMqFixture>
 {
     [SkippableFact]
     public async Task Max_concurrency_allows_four_handlers_to_be_active()

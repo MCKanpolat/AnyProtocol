@@ -4,8 +4,8 @@ using System.Diagnostics;
 
 namespace AnyProtocol.Protocol.RabbitMq.Tests;
 
+[Collection(RabbitMqCollection.Name)]
 public sealed class RabbitMqLifecycleTests(RabbitMqFixture fixture)
-    : IClassFixture<RabbitMqFixture>
 {
     [Fact]
     public void Semantics_are_durable_at_least_once_and_per_channel()

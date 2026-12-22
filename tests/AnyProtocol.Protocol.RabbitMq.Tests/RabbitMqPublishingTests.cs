@@ -5,8 +5,8 @@ using RabbitMQ.Client.Exceptions;
 
 namespace AnyProtocol.Protocol.RabbitMq.Tests;
 
+[Collection(RabbitMqCollection.Name)]
 public sealed class RabbitMqPublishingTests(RabbitMqFixture fixture)
-    : IClassFixture<RabbitMqFixture>
 {
     [SkippableFact]
     public async Task Confirmed_publish_delivers_persistent_message_to_bound_queue()

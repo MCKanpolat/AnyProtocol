@@ -32,6 +32,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\AnyProtocol.Protocol.ZeroMq\AnyProtocol.Protocol.ZeroMq.csproj" />
+    <ProjectReference Include="..\AnyProtocol.Conformance\AnyProtocol.Conformance.csproj" />
     <ProjectReference Include="..\..\src\AnyProtocol.Encoder.Compression\AnyProtocol.Encoder.Compression.csproj" />
     <ProjectReference Include="..\..\src\AnyProtocol.Encoder.MessagePack\AnyProtocol.Encoder.MessagePack.csproj" />
     <ProjectReference Include="..\..\src\AnyProtocol.Encoder.Protobuf\AnyProtocol.Encoder.Protobuf.csproj" />

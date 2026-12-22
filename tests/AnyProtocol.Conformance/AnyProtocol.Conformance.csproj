@@ -17,5 +17,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\AnyProtocol\AnyProtocol.csproj" />
     <ProjectReference Include="..\..\src\AnyProtocol.Protocol.Abstraction\AnyProtocol.Protocol.Abstraction.csproj" />
+    <ProjectReference Include="..\..\src\AnyProtocol.DependencyInjection.Microsoft\AnyProtocol.DependencyInjection.Microsoft.csproj" />
+    <ProjectReference Include="..\..\src\AnyProtocol.Serializer.TextJson\AnyProtocol.Serializer.TextJson.csproj" />
   </ItemGroup>
 </Project>

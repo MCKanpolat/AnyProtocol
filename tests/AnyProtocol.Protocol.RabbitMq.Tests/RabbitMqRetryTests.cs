@@ -4,8 +4,8 @@ using RabbitMQ.Client;
 
 namespace AnyProtocol.Protocol.RabbitMq.Tests;
 
+[Collection(RabbitMqCollection.Name)]
 public sealed class RabbitMqRetryTests(RabbitMqFixture fixture)
-    : IClassFixture<RabbitMqFixture>
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
 
