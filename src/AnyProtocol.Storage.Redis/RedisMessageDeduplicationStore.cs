@@ -8,6 +8,26 @@ namespace AnyProtocol.Storage.Redis;
 /// <summary>Coordinates durable inbox claims through atomic Redis operations.</summary>
 public sealed class RedisMessageDeduplicationStore : IMessageDeduplicationStore, IAsyncDisposable
 {
+    // Returns {status, remaining milliseconds}; the statuses follow DeduplicationStatus.
+    private const string AcquireScript = """
+        local current = redis.call('GET', KEYS[1])
+        if not current then
+            redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+            return {0, 0}
+        end
+        if current == 'completed' then
+            return {2, 0}
+        end
+        return {1, redis.call('PTTL', KEYS[1])}
+        """;
+
+    private const string RenewScript = """
+        if redis.call('GET', KEYS[1]) == ARGV[1] then
+            return redis.call('PEXPIRE', KEYS[1], ARGV[2])
+        end
+        return 0
+        """;
+
     private const string CompleteScript = """
         if redis.call('GET', KEYS[1]) == ARGV[1] then
             redis.call('PSETEX', KEYS[1], ARGV[2], 'completed')
@@ -46,29 +66,56 @@ public sealed class RedisMessageDeduplicationStore : IMessageDeduplicationStore,
     public string Name { get; }
 
     /// <inheritdoc />
-    public async ValueTask<MessageDeduplicationLease?> TryAcquireAsync(
-        string messageId,
+    public async ValueTask<DeduplicationResult> TryAcquireAsync(
+        string key,
         TimeSpan leaseDuration,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
         if (leaseDuration <= TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(leaseDuration));
         }
 
         var lease = new MessageDeduplicationLease(
-            messageId,
+            key,
             Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant());
         var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
-        var acquired = await database.StringSetAsync(
-                CreateKey(messageId),
-                lease.Token,
-                leaseDuration,
-                When.NotExists)
+        var reply = (RedisResult[])(await database.ScriptEvaluateAsync(
+                AcquireScript,
+                [CreateKey(key)],
+                [lease.Token, ToMilliseconds(leaseDuration)])
+            .WaitAsync(cancellationToken)
+            .ConfigureAwait(false))!;
+        return (DeduplicationStatus)(int)reply[0] switch
+        {
+            DeduplicationStatus.Acquired => new DeduplicationResult(DeduplicationStatus.Acquired, lease),
+            DeduplicationStatus.InProgress => new DeduplicationResult(
+                DeduplicationStatus.InProgress,
+                RetryAfter: TimeSpan.FromMilliseconds(Math.Max((long)reply[1], 0))),
+            _ => new DeduplicationResult(DeduplicationStatus.Completed)
+        };
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<bool> RenewAsync(
+        MessageDeduplicationLease lease,
+        TimeSpan leaseDuration,
+        CancellationToken cancellationToken = default)
+    {
+        if (leaseDuration <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(leaseDuration));
+        }
+
+        var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
+        var result = await database.ScriptEvaluateAsync(
+                RenewScript,
+                [CreateKey(lease.Key)],
+                [lease.Token, ToMilliseconds(leaseDuration)])
             .WaitAsync(cancellationToken)
             .ConfigureAwait(false);
-        return acquired ? lease : null;
+        return (long)result == 1;
     }
 
     /// <inheritdoc />
@@ -85,14 +132,14 @@ public sealed class RedisMessageDeduplicationStore : IMessageDeduplicationStore,
         var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         var result = await database.ScriptEvaluateAsync(
                 CompleteScript,
-                [CreateKey(lease.MessageId)],
-                [lease.Token, checked((long)Math.Ceiling(retention.TotalMilliseconds))])
+                [CreateKey(lease.Key)],
+                [lease.Token, ToMilliseconds(retention)])
             .WaitAsync(cancellationToken)
             .ConfigureAwait(false);
         if ((long)result != 1)
         {
             throw new InvalidOperationException(
-                $"The inbox lease for message '{lease.MessageId}' is no longer owned.");
+                $"The inbox lease '{lease.Key}' is no longer owned.");
         }
     }
 
@@ -104,7 +151,7 @@ public sealed class RedisMessageDeduplicationStore : IMessageDeduplicationStore,
         var database = await GetDatabaseAsync(cancellationToken).ConfigureAwait(false);
         _ = await database.ScriptEvaluateAsync(
                 ReleaseScript,
-                [CreateKey(lease.MessageId)],
+                [CreateKey(lease.Key)],
                 [lease.Token])
             .WaitAsync(cancellationToken)
             .ConfigureAwait(false);
@@ -128,9 +175,12 @@ public sealed class RedisMessageDeduplicationStore : IMessageDeduplicationStore,
         return connection.GetDatabase();
     }
 
-    private RedisKey CreateKey(string messageId)
+    private static long ToMilliseconds(TimeSpan duration)
+        => checked((long)Math.Ceiling(duration.TotalMilliseconds));
+
+    private RedisKey CreateKey(string key)
     {
-        var idHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(messageId)))
+        var idHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))
             .ToLowerInvariant();
         return $"{_options.KeyPrefix}:{idHash}";
     }

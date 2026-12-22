@@ -169,6 +169,7 @@ public sealed class MessageDispatcher
                                 method,
                                 payload,
                                 transport,
+                                stopRetrying,
                                 token,
                                 protocol)
                             .ConfigureAwait(false);
@@ -202,6 +203,7 @@ public sealed class MessageDispatcher
             method,
             materialized,
             transport,
+            stopRetrying,
             cancellationToken,
             protocol).ConfigureAwait(false);
     }
@@ -393,7 +395,7 @@ public sealed class MessageDispatcher
             async (attempt, token) =>
             {
                 var payload = await _payloadMaterializer.MaterializeAsync(attempt, token).ConfigureAwait(false);
-                await _eventDispatcher.HandleAsync(registration, payload, transport, token)
+                await _eventDispatcher.HandleAsync(registration, payload, transport, stopRetrying, token)
                     .ConfigureAwait(false);
             },
             retryInProcess,

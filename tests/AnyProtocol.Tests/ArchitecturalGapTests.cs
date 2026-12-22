@@ -130,7 +130,72 @@ public sealed class ArchitecturalGapTests
                     _ => store.TryAcquireAsync("message-1", TimeSpan.FromMinutes(1))
                         .AsTask()));
 
-        Assert.Single(leases, static lease => lease is not null);
+        Assert.Single(leases, static result => result.Status == DeduplicationStatus.Acquired);
+        Assert.All(
+            leases.Where(static result => result.Status != DeduplicationStatus.Acquired),
+            static result => Assert.Equal(DeduplicationStatus.InProgress, result.Status));
+    }
+
+    [Fact]
+    public async Task Inbox_filter_keeps_the_lease_of_a_handler_that_outlives_it()
+    {
+        var store = new InMemoryMessageDeduplicationStore();
+        var filter = CreateInboxFilter(TimeSpan.FromMilliseconds(300));
+        var resolver = new TestResolver(store);
+        var invocations = 0;
+        ValueTask Handle(IMessageContext context)
+        {
+            Interlocked.Increment(ref invocations);
+            return new ValueTask(Task.Delay(TimeSpan.FromSeconds(1)));
+        }
+
+        var first = filter.InvokeAsync(CreateEventContext("message-1", resolver), Handle).AsTask();
+        await Task.Delay(TimeSpan.FromMilliseconds(600));
+        var duplicate = CreateEventContext("message-1", resolver);
+        await filter.InvokeAsync(duplicate, Handle);
+        await first;
+
+        Assert.Equal(1, invocations);
+        Assert.Equal(true, duplicate.Items[InboxDeduplicationFilter.DuplicateItemKey]);
+    }
+
+    [Fact]
+    public async Task Inbox_filter_acknowledges_a_handled_message_the_store_cannot_complete()
+    {
+        var store = new UncompletableStore(new InMemoryMessageDeduplicationStore());
+        var invocations = 0;
+
+        await CreateInboxFilter().InvokeAsync(
+            CreateEventContext("message-1", new TestResolver(store)),
+            _ =>
+            {
+                invocations++;
+                return ValueTask.CompletedTask;
+            });
+
+        Assert.Equal(1, invocations);
+        Assert.Equal(3, store.CompletionAttempts);
+        Assert.Equal(0, store.Releases);
+    }
+
+    [Fact]
+    public async Task Inbox_filter_keeps_consumers_of_one_message_apart()
+    {
+        var store = new InMemoryMessageDeduplicationStore();
+        var filter = CreateInboxFilter();
+        var resolver = new TestResolver(store);
+        var invocations = 0;
+        ValueTask Handle(IMessageContext context)
+        {
+            invocations++;
+            return ValueTask.CompletedTask;
+        }
+
+        await filter.InvokeAsync(CreateEventContext("message-1", resolver, "billing"), Handle);
+        await filter.InvokeAsync(CreateEventContext("message-1", resolver, "shipping"), Handle);
+        await filter.InvokeAsync(CreateEventContext("message-1", resolver, "billing"), Handle);
+
+        Assert.Equal(2, invocations);
     }
 
     private static ServiceProvider CreateProtectedProvider(bool addFilter, bool addProvider)
@@ -161,23 +226,24 @@ public sealed class ArchitecturalGapTests
             static service => service.GetType().Name ==
                               "AuthorizationConfigurationValidationService");
 
-    private static InboxDeduplicationFilter CreateInboxFilter()
+    private static InboxDeduplicationFilter CreateInboxFilter(TimeSpan? leaseDuration = null)
         => new(
             new InboxDeduplicationOptions
             {
                 StoreName = "in-memory",
-                LeaseDuration = TimeSpan.FromMinutes(1),
+                LeaseDuration = leaseDuration ?? TimeSpan.FromMinutes(1),
                 Retention = TimeSpan.FromHours(1)
             });
 
     private static MessageContext CreateEventContext(
         string messageId,
-        IDependencyResolver resolver)
+        IDependencyResolver resolver,
+        string channel = "events")
     {
         var context = new MessageContext(
             new MessageHeaders { [HeaderNames.MessageId] = messageId },
             ReadOnlyMemory<byte>.Empty,
-            "events",
+            channel,
             MessageType.Event,
             MessageDirection.Inbound);
         context.Invocation = new MessageInvocation(CancellationToken.None, resolver);
@@ -201,6 +267,44 @@ public sealed class ArchitecturalGapTests
             IEnumerable<string> permissions,
             CancellationToken cancellationToken = default)
             => ValueTask.FromResult(true);
+    }
+
+    private sealed class UncompletableStore(IMessageDeduplicationStore inner) : IMessageDeduplicationStore
+    {
+        public int CompletionAttempts { get; private set; }
+
+        public int Releases { get; private set; }
+
+        public string Name => inner.Name;
+
+        public ValueTask<DeduplicationResult> TryAcquireAsync(
+            string key,
+            TimeSpan leaseDuration,
+            CancellationToken cancellationToken = default)
+            => inner.TryAcquireAsync(key, leaseDuration, cancellationToken);
+
+        public ValueTask<bool> RenewAsync(
+            MessageDeduplicationLease lease,
+            TimeSpan leaseDuration,
+            CancellationToken cancellationToken = default)
+            => inner.RenewAsync(lease, leaseDuration, cancellationToken);
+
+        public ValueTask CompleteAsync(
+            MessageDeduplicationLease lease,
+            TimeSpan retention,
+            CancellationToken cancellationToken = default)
+        {
+            CompletionAttempts++;
+            return ValueTask.FromException(new IOException("store unavailable"));
+        }
+
+        public ValueTask ReleaseAsync(
+            MessageDeduplicationLease lease,
+            CancellationToken cancellationToken = default)
+        {
+            Releases++;
+            return inner.ReleaseAsync(lease, cancellationToken);
+        }
     }
 
     private sealed class TestResolver(params object[] services) : IDependencyResolver

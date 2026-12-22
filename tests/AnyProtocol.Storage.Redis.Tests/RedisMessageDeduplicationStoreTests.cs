@@ -12,20 +12,31 @@ public sealed class RedisMessageDeduplicationStoreTests(RedisFixture fixture)
         fixture.RequireRedis();
         await using var store = CreateStore();
 
-        var leases = await Task.WhenAll(
+        var results = await Task.WhenAll(
             Enumerable.Range(0, 32)
                 .Select(
                     _ => store.TryAcquireAsync("message-1", TimeSpan.FromSeconds(30))
                         .AsTask()));
-        var owner = Assert.Single(leases, static lease => lease is not null)!.Value;
+        var owner = Assert.Single(
+            results,
+            static result => result.Status == DeduplicationStatus.Acquired).Lease!.Value;
+
+        var waiting = await store.TryAcquireAsync("message-1", TimeSpan.FromSeconds(30));
+        Assert.Equal(DeduplicationStatus.InProgress, waiting.Status);
+        Assert.InRange(waiting.RetryAfter!.Value, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30));
+        Assert.True(await store.RenewAsync(owner, TimeSpan.FromMinutes(2)));
+        var renewed = await store.TryAcquireAsync("message-1", TimeSpan.FromSeconds(30));
+        Assert.True(renewed.RetryAfter > TimeSpan.FromMinutes(1));
 
         await store.CompleteAsync(owner, TimeSpan.FromMinutes(1));
-        Assert.Null(await store.TryAcquireAsync("message-1", TimeSpan.FromSeconds(30)));
+        Assert.False(await store.RenewAsync(owner, TimeSpan.FromMinutes(2)));
+        var completed = await store.TryAcquireAsync("message-1", TimeSpan.FromSeconds(30));
+        Assert.Equal(DeduplicationStatus.Completed, completed.Status);
 
         var retry = await store.TryAcquireAsync("message-2", TimeSpan.FromSeconds(30));
-        Assert.NotNull(retry);
-        await store.ReleaseAsync(retry.Value);
-        Assert.NotNull(await store.TryAcquireAsync("message-2", TimeSpan.FromSeconds(30)));
+        await store.ReleaseAsync(retry.Lease!.Value);
+        var again = await store.TryAcquireAsync("message-2", TimeSpan.FromSeconds(30));
+        Assert.Equal(DeduplicationStatus.Acquired, again.Status);
     }
 
     private RedisMessageDeduplicationStore CreateStore()

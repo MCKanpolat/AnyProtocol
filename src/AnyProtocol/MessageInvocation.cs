@@ -7,7 +7,8 @@ internal sealed class MessageInvocation(
     CancellationToken cancellationToken,
     IDependencyResolver? services = null,
     DispatchState? dispatchState = null,
-    InvocationResult? result = null)
+    InvocationResult? result = null,
+    CancellationToken draining = default)
 {
     public CancellationToken CancellationToken { get; } = cancellationToken;
 
@@ -17,11 +18,14 @@ internal sealed class MessageInvocation(
 
     public InvocationResult Result { get; } = result ?? new InvocationResult();
 
+    /// <summary>Signaled when the bus starts to drain; waiting work gives the message back then.</summary>
+    public CancellationToken Draining { get; } = draining;
+
     public MessageInvocation WithCancellation(CancellationToken cancellationToken)
-        => new(cancellationToken, Services, DispatchState, Result);
+        => new(cancellationToken, Services, DispatchState, Result, Draining);
 
     public MessageInvocation WithServices(IDependencyResolver services)
-        => new(CancellationToken, services, DispatchState, Result);
+        => new(CancellationToken, services, DispatchState, Result, Draining);
 }
 
 internal sealed class InvocationResult

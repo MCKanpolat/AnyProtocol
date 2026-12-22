@@ -148,7 +148,7 @@ public abstract class BusConformanceTests
         await EventuallyAsync(() => second.Probe.Handled.Contains("backoff"), "the message was lost");
     }
 
-    [SkippableFact(Skip = "Bilinen açık: PR-06")]
+    [SkippableFact]
     public async Task Inbox_waits_for_a_live_owner_and_takes_over_a_dead_one()
     {
         await using var topology = CreateTopology(new BusTopologySettings());
@@ -176,7 +176,7 @@ public abstract class BusConformanceTests
             _ = Task.Run(async () =>
             {
                 await Task.Delay(TimeSpan.FromSeconds(1));
-                await inner.CompleteAsync(lease!.Value, TimeSpan.FromMinutes(1));
+                await inner.CompleteAsync(lease.Lease!.Value, TimeSpan.FromMinutes(1));
                 ownerFinished.TrySetResult();
             });
         });

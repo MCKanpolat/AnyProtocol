@@ -48,6 +48,7 @@ internal sealed class RequestMessageDispatcher
         ContractMethodDescriptor method,
         TransportEnvelope envelope,
         IMessagingProtocol transport,
+        CancellationToken draining,
         CancellationToken cancellationToken,
         ProtocolKey? protocol)
     {
@@ -58,7 +59,7 @@ internal sealed class RequestMessageDispatcher
 
         try
         {
-            await HandleAsync(registration, method, envelope, transport, cancellationToken, protocol)
+            await HandleAsync(registration, method, envelope, transport, draining, cancellationToken, protocol)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -78,6 +79,7 @@ internal sealed class RequestMessageDispatcher
         ContractMethodDescriptor method,
         TransportEnvelope envelope,
         IMessagingProtocol transport,
+        CancellationToken draining,
         CancellationToken cancellationToken,
         ProtocolKey? protocol)
     {
@@ -101,7 +103,8 @@ internal sealed class RequestMessageDispatcher
             Invocation = new MessageInvocation(
                 cancellationToken,
                 scope.Resolver,
-                new DispatchState(registration, null, transport))
+                new DispatchState(registration, null, transport),
+                draining: draining)
         };
         context.Items[DiagnosticContext.TransportNameKey] = protocol?.Value ?? registration.TransportName;
         await _pipeline(context).ConfigureAwait(false);

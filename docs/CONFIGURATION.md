@@ -301,7 +301,7 @@ services.AddAnyProtocol(link => link
     .AddServerFilter(new InboxDeduplicationFilter(new InboxDeduplicationOptions
     {
         StoreName = "inbox",
-        LeaseDuration = TimeSpan.FromMinutes(5),
+        LeaseDuration = TimeSpan.FromSeconds(30),
         Retention = TimeSpan.FromDays(1)
     })));
 ```

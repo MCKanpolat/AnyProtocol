@@ -93,4 +93,12 @@ public static class AnyProtocolLogEvents
     /// A transport resource could not be released.
     /// </summary>
     public const int TransportCleanupFailed = 1803;
+    /// <summary>
+    /// The inbox lease of a running handler could not be renewed.
+    /// </summary>
+    public const int InboxLeaseLost = 1900;
+    /// <summary>
+    /// The inbox record of a processed or failed message could not be updated.
+    /// </summary>
+    public const int InboxUpdateFailed = 1901;
 }
