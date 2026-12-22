@@ -248,7 +248,7 @@ public abstract class BusConformanceTests
         Assert.Equal(30, replies.Length);
     }
 
-    [SkippableFact(Skip = "Bilinen açık: PR-09")]
+    [SkippableFact]
     public async Task Abandoned_stream_does_not_affect_later_streams()
     {
         await using var topology = CreateTopology(new BusTopologySettings());
