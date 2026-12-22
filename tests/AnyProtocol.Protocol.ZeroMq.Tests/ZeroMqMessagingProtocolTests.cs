@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using AnyProtocol.Abstraction;
+using AnyProtocol.Conformance;
 using AnyProtocol.Encoder.Abstraction;
 using AnyProtocol.Encoder.Compression;
 using AnyProtocol.Encoder.MessagePack;
@@ -343,6 +344,32 @@ public sealed class ZeroMqMessagingProtocolTests
         await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await Task.Delay(100);
         Assert.Equal(10, Volatile.Read(ref count));
+    }
+
+    [Fact]
+    public async Task Escaped_handler_exception_is_logged_by_the_attached_writer()
+    {
+        var endpoints = CreateEndpoints();
+        await using var server = CreateServer(endpoints);
+        var logs = new CapturingLogWriterFactory();
+        server.Attach(new TransportRuntimeContext(logs));
+        server.Attach(new TransportRuntimeContext(logs));
+        await using var client = CreateClient(endpoints);
+        var failure = new InvalidOperationException("The handler failure must be visible.");
+        await using var subscription = await server.SubscribeAsync(
+            "events.escaped",
+            (_, _) => ValueTask.FromException(failure));
+
+        await client.SendAsync(
+            "events.escaped",
+            new TransportEnvelope(new MessageHeaders(), ReadOnlyMemory<byte>.Empty));
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        while (!logs.Entries.Any(entry => ReferenceEquals(entry.Exception, failure)))
+        {
+            Assert.True(started.Elapsed < TimeSpan.FromSeconds(5), "The handler exception was not logged.");
+            await Task.Delay(20);
+        }
     }
 
     private static (ZeroMqMessagingProtocol Server, ZeroMqMessagingProtocol Client) CreatePair(

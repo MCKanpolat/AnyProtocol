@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
 using AnyProtocol.Abstraction;
+using AnyProtocol.Logging.Abstraction;
 using AnyProtocol.Protocol.Abstraction;
 using Confluent.Kafka;
 using Confluent.Kafka.Admin;
@@ -15,8 +16,11 @@ public sealed class KafkaMessagingProtocol :
     ISendTransport,
     ISubscriptionTransport,
     IDeadLetterTransport,
-    ITransportReadiness
+    ITransportReadiness,
+    ITransportRuntimeAware
 {
+    private volatile ILogWriter _logger =
+        NullLogWriterFactory.Instance.CreateLogWriter(nameof(KafkaMessagingProtocol));
     private const string ReplyChannelPrefix = "_anyprotocol.reply.";
     private readonly KafkaProtocolOptions _options;
     private readonly IProducer<string, byte[]> _producer;
@@ -50,6 +54,13 @@ public sealed class KafkaMessagingProtocol :
                     ClientId = $"{options.ClientId}-admin"
                 })
             .Build();
+    }
+
+    /// <inheritdoc />
+    public void Attach(TransportRuntimeContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _logger = context.LogWriterFactory.CreateLogWriter(nameof(KafkaMessagingProtocol));
     }
 
     /// <summary>
@@ -223,8 +234,13 @@ public sealed class KafkaMessagingProtocol :
                     ? TransportReadinessResult.Ready("Kafka broker metadata is available.")
                     : TransportReadinessResult.NotReady("Kafka returned no broker metadata."));
         }
-        catch (KafkaException)
+        catch (KafkaException exception)
         {
+            _logger.LogEvent(
+                AnyProtocolLogEvents.ReadinessFailed,
+                LogSeverity.Warning,
+                "Kafka readiness check failed.",
+                exception);
             return ValueTask.FromResult(
                 TransportReadinessResult.NotReady("Kafka broker metadata is unavailable."));
         }
@@ -420,7 +436,7 @@ public sealed class KafkaMessagingProtocol :
         public async Task StartAsync(CancellationToken cancellationToken)
         {
             _workers = Enumerable.Range(0, _workerCount)
-                .Select(index => Task.Run(() => ConsumeAsync(index), CancellationToken.None))
+                .Select(index => Task.Run(() => RunWorkerAsync(index), CancellationToken.None))
                 .ToArray();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
                 cancellationToken,
@@ -478,6 +494,26 @@ public sealed class KafkaMessagingProtocol :
             if (pendingAdmissions is not null)
             {
                 await pendingAdmissions.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        private async Task RunWorkerAsync(int workerIndex)
+        {
+            try
+            {
+                await ConsumeAsync(workerIndex).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (!_stopping.IsCancellationRequested ||
+                                              exception is not OperationCanceledException)
+            {
+                _owner._logger.LogEvent(
+                    AnyProtocolLogEvents.SubscriptionFaulted,
+                    LogSeverity.Error,
+                    "Kafka consumer for topic '{0}' in group '{1}' stopped.",
+                    exception,
+                    _topic,
+                    _group);
+                throw;
             }
         }
 
@@ -562,6 +598,12 @@ public sealed class KafkaMessagingProtocol :
                     }
                     catch (Exception exception)
                     {
+                        _owner._logger.LogEvent(
+                            AnyProtocolLogEvents.UnhandledMessageError,
+                            LogSeverity.Error,
+                            "Kafka message from topic '{0}' was not processed.",
+                            exception,
+                            result.Topic);
                         try
                         {
                             await _owner.SendToDeadLetterTopicAsync(

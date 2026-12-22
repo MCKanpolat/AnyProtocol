@@ -118,6 +118,14 @@ RabbitMQ contributes `Ready` only while its connection, channel, and exchange ar
 | 1701 | `ZeroMqDecodeFailed` | `ZeroMqMessagingProtocol` / Error |
 | 1702 | `ZeroMqHandlerFailed` | `ZeroMqMessagingProtocol` / Error |
 | 1703 | `ZeroMqPendingOutboundFailed` | `ZeroMqMessagingProtocol` / Error |
+| 1800 | `SubscriptionFaulted` | Kafka subscription / Error |
+| 1801 | `SubscriptionRestarted` | Reserved |
+| 1802 | `AcknowledgementRejected` | Reserved |
+| 1803 | `TransportCleanupFailed` | RabbitMQ transport / Warning |
+
+Transports log through the host's `ILogWriterFactory`, which the bus hands to every transport that
+implements `ITransportRuntimeAware`. A transport reports a delivery it could not process with
+`UnhandledMessageError` (ZeroMQ: `ZeroMqHandlerFailed`).
 
 The filter logs message type, contract, method, and exception type only. It does not log body, channel, message ID, token, exception message, or stack trace.
 

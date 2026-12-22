@@ -126,6 +126,36 @@ public abstract class TransportConformanceTests
     }
 
     [SkippableFact]
+    public async Task Escaped_handler_exception_is_logged()
+    {
+        await using var transport = CreateTransport();
+        var logs = new CapturingLogWriterFactory();
+        var aware = Assert.IsAssignableFrom<ITransportRuntimeAware>(transport);
+        aware.Attach(new TransportRuntimeContext(logs));
+        aware.Attach(new TransportRuntimeContext(logs));
+        var sender = Assert.IsAssignableFrom<ISendTransport>(transport);
+        var subscriber = Assert.IsAssignableFrom<ISubscriptionTransport>(transport);
+        var failure = new InvalidOperationException("The handler failure must be visible.");
+        var deliveries = 0;
+        await using var subscription = await subscriber.SubscribeAsync(
+            "conformance.escaped",
+            (_, _) => Interlocked.Increment(ref deliveries) == 1
+                ? ValueTask.FromException(failure)
+                : ValueTask.CompletedTask,
+            new SubscriptionOptions { ConsumerGroup = "escaped" });
+
+        await sender.SendAsync(
+            "conformance.escaped",
+            new TransportEnvelope(new MessageHeaders(), ReadOnlyMemory<byte>.Empty));
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        while (!logs.Entries.Any(entry => ReferenceEquals(entry.Exception, failure)))
+        {
+            Assert.True(started.Elapsed < Timeout, "The handler exception was not logged.");
+            await Task.Delay(20);
+        }
+    }
+
+    [SkippableFact]
     public async Task Consumer_group_delivers_each_message_once()
     {
         await using var transport = CreateTransport();

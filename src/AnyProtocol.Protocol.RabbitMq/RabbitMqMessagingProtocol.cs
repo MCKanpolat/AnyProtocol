@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using AnyProtocol.Abstraction;
+using AnyProtocol.Logging.Abstraction;
 using AnyProtocol.Protocol.Abstraction;
 using RabbitMQ.Client;
 
@@ -12,8 +13,11 @@ public sealed class RabbitMqMessagingProtocol :
     ISendTransport,
     ISubscriptionTransport,
     IDeadLetterTransport,
-    ITransportReadiness
+    ITransportReadiness,
+    ITransportRuntimeAware
 {
+    private volatile ILogWriter _logger =
+        NullLogWriterFactory.Instance.CreateLogWriter(nameof(RabbitMqMessagingProtocol));
     private readonly RabbitMqProtocolOptions _options;
     private readonly RabbitMqTopology _topology;
     private readonly SemaphoreSlim _connectionGate = new(1, 1);
@@ -32,6 +36,15 @@ public sealed class RabbitMqMessagingProtocol :
         _options = Validate(options);
         _topology = new RabbitMqTopology(_options);
     }
+
+    /// <inheritdoc />
+    public void Attach(TransportRuntimeContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _logger = context.LogWriterFactory.CreateLogWriter(nameof(RabbitMqMessagingProtocol));
+    }
+
+    internal ILogWriter Logger => _logger;
 
     /// <summary>
     /// Gets the optional transport capabilities supported by this protocol.
@@ -146,8 +159,13 @@ public sealed class RabbitMqMessagingProtocol :
         {
             throw;
         }
-        catch
+        catch (Exception exception)
         {
+            _logger.LogEvent(
+                AnyProtocolLogEvents.ReadinessFailed,
+                LogSeverity.Warning,
+                "RabbitMQ readiness check failed.",
+                exception);
             return TransportReadinessResult.NotReady("RabbitMQ broker is unavailable.");
         }
     }
@@ -170,8 +188,13 @@ public sealed class RabbitMqMessagingProtocol :
             {
                 await subscription.DisposeAsync().AsTask().WaitAsync(timeout.Token);
             }
-            catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+            catch (OperationCanceledException exception) when (timeout.IsCancellationRequested)
             {
+                _logger.LogEvent(
+                    AnyProtocolLogEvents.TransportCleanupFailed,
+                    LogSeverity.Warning,
+                    "RabbitMQ subscriptions did not close within the shutdown timeout.",
+                    exception);
                 break;
             }
         }
