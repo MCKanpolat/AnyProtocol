@@ -6,15 +6,17 @@ using Confluent.Kafka;
 
 namespace AnyProtocol.Protocol.Kafka.Tests;
 
+[Collection(KafkaCollection.Name)]
 public sealed class KafkaConformanceTests(KafkaFixture fixture)
-    : TransportConformanceTests, IClassFixture<KafkaFixture>
+    : TransportConformanceTests
 {
     protected override TimeSpan Timeout => TimeSpan.FromSeconds(20);
 
     protected override IMessagingProtocol CreateTransport() => fixture.CreateTransport();
 }
 
-public sealed class KafkaProtocolTests(KafkaFixture fixture) : IClassFixture<KafkaFixture>
+[Collection(KafkaCollection.Name)]
+public sealed class KafkaProtocolTests(KafkaFixture fixture)
 {
     [SkippableFact]
     public async Task Request_reply_channels_are_isolated_per_client()
