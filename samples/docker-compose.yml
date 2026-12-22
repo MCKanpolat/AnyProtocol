@@ -21,6 +21,13 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-development}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-development-only}
+    # A TCP probe on purpose: running rabbitmq-diagnostics while the node is still booting can create
+    # the Erlang cookie with the wrong owner and crash the broker.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5672"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
 
   kafka:
     image: apache/kafka:4.1.1
@@ -40,3 +47,8 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_TRANSACTION_STATE_LOG_NUM_PARTITIONS: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 15s
+      retries: 30

@@ -1,0 +1,103 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net10.0": {
+      "Confluent.Kafka": {
+        "type": "Direct",
+        "requested": "[2.16.0, )",
+        "resolved": "2.16.0",
+        "contentHash": "BREXaSYr9BrXpaJ7S4TTSIhI6q5amIjxoxJGbvKLQjAG/08hs223UDt60j42JdCgtD+aFYuduG/oP/tHqNJt8w==",
+        "dependencies": {
+          "librdkafka.redist": "2.16.0"
+        }
+      },
+      "Microsoft.SourceLink.GitHub": {
+        "type": "Direct",
+        "requested": "[10.0.400, )",
+        "resolved": "10.0.400",
+        "contentHash": "N1Ut0+EmMb2Tma9spHxAgpCspkln4gst1RWYc1PYPn8LA4KJWDSiggKpE183lfR98TNG2C+XnJ71zSYtuCSsqA==",
+        "dependencies": {
+          "Microsoft.Build.Tasks.Git": "10.0.400",
+          "Microsoft.SourceLink.Common": "10.0.400",
+          "System.IO.Hashing": "10.0.11"
+        }
+      },
+      "librdkafka.redist": {
+        "type": "Transitive",
+        "resolved": "2.16.0",
+        "contentHash": "cr/wX7+G/rqOwN88Imxxco+OMGG6XslgSFh9xMb3utHY7/iWfssD2AY9MF7rsGdGm+mGuRw+1IQ+Zslris9IoQ=="
+      },
+      "Microsoft.Build.Tasks.Git": {
+        "type": "Transitive",
+        "resolved": "10.0.400",
+        "contentHash": "uXJ/eBDqAo9HlyPjvvvynjHb59KXQWG9txpBzyI1drO6MV3Lhndt2yhxuMKvIga4kND2UKc3xCNXlXBhWU8Hlg==",
+        "dependencies": {
+          "System.IO.Hashing": "10.0.11"
+        }
+      },
+      "Microsoft.SourceLink.Common": {
+        "type": "Transitive",
+        "resolved": "10.0.400",
+        "contentHash": "Knli3Y2k/rdBqUlQ8TP+Sbd0J0jV/0kvgLsxieowoVayioZ0JGfqb9go+/dQJqtU53i6IpZzRxAPxbBT5UJBNg=="
+      },
+      "System.IO.Hashing": {
+        "type": "Transitive",
+        "resolved": "10.0.11",
+        "contentHash": "OzKDcIRkeNJeC8qAsbn8yJXnfTLP1dtkWILe+T56Gf/z+IkAASi7sMqLqJQat08j5z/mRN5xVtoAwbkMNMoBUQ=="
+      },
+      "anyprotocol": {
+        "type": "Project",
+        "dependencies": {
+          "AnyProtocol.Abstraction": "[1.0.0, )",
+          "AnyProtocol.DependencyInjection.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Encoder.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Logging.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Protocol.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Serializer.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Storage.Abstraction": "[1.0.0, )",
+          "CommunityToolkit.Diagnostics": "[8.4.2, )",
+          "CommunityToolkit.HighPerformance": "[8.4.2, )"
+        }
+      },
+      "anyprotocol.abstraction": {
+        "type": "Project"
+      },
+      "anyprotocol.dependencyinjection.abstraction": {
+        "type": "Project"
+      },
+      "anyprotocol.encoder.abstraction": {
+        "type": "Project",
+        "dependencies": {
+          "AnyProtocol.Abstraction": "[1.0.0, )"
+        }
+      },
+      "anyprotocol.logging.abstraction": {
+        "type": "Project"
+      },
+      "anyprotocol.protocol.abstraction": {
+        "type": "Project",
+        "dependencies": {
+          "AnyProtocol.Abstraction": "[1.0.0, )"
+        }
+      },
+      "anyprotocol.serializer.abstraction": {
+        "type": "Project"
+      },
+      "anyprotocol.storage.abstraction": {
+        "type": "Project"
+      },
+      "CommunityToolkit.Diagnostics": {
+        "type": "CentralTransitive",
+        "requested": "[8.4.2, )",
+        "resolved": "8.4.2",
+        "contentHash": "WC0fk3A49gk6kWjhSZ8CDgPkv+wPHGhMFxUrKRlLtzUYXRFOdTDQ4RsEkZnI9ApO7eJh6nqT2MFmwFptpMs7aw=="
+      },
+      "CommunityToolkit.HighPerformance": {
+        "type": "CentralTransitive",
+        "requested": "[8.4.2, )",
+        "resolved": "8.4.2",
+        "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
+      }
+    }
+  }
+}

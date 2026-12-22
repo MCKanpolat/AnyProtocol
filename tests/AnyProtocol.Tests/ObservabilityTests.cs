@@ -183,23 +183,34 @@ public sealed class ObservabilityTests
         await using var provider = services.BuildServiceProvider();
         await provider.GetRequiredService<IAnyProtocolBus>().StartAsync();
 
+        // Other tests emit activities on the same source, so scope the assertions to this trace.
+        using var root = new Activity("trace-propagation-test").Start();
         _ = await provider.GetRequiredService<IOrderService>()
             .PlaceAsync(new PlaceOrderRequest("trace"), CancellationToken.None);
 
-        var producer = activities.Single(
-            activity => activity.Kind == ActivityKind.Producer &&
-                        activity.GetTagItem("anyprotocol.method")?.ToString() ==
-                        nameof(IOrderService.PlaceAsync));
-        var consumer = activities.Single(
-            activity => activity.Kind == ActivityKind.Consumer &&
-                        activity.GetTagItem("anyprotocol.method")?.ToString() ==
-                        nameof(IOrderService.PlaceAsync));
+        // The consumer activity can stop after the reply has already reached the client.
+        var producer = await SingleActivityAsync(ActivityKind.Producer);
+        var consumer = await SingleActivityAsync(ActivityKind.Consumer);
         Assert.Equal(producer.TraceId, consumer.TraceId);
         Assert.Equal(producer.SpanId, consumer.ParentSpanId);
         Assert.DoesNotContain(
             producer.TagObjects,
             static tag => tag.Key.Contains("correlation", StringComparison.OrdinalIgnoreCase) ||
                           tag.Key.Contains("message-id", StringComparison.OrdinalIgnoreCase));
+
+        async Task<Activity> SingleActivityAsync(ActivityKind kind)
+        {
+            bool Matches(Activity activity) =>
+                activity.Kind == kind &&
+                activity.TraceId == root.TraceId &&
+                activity.GetTagItem("anyprotocol.method")?.ToString() == nameof(IOrderService.PlaceAsync);
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (!activities.Any(Matches))
+                await Task.Delay(10, timeout.Token);
+
+            return activities.Single(Matches);
+        }
     }
 
     [Fact]

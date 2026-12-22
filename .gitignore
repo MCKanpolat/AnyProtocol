@@ -363,3 +363,6 @@ graphify-out/
 
 # Local isolated development worktrees
 .worktrees/
+
+# Ad-hoc coverage and scratch output produced next to test projects
+tests/**/tmp/
