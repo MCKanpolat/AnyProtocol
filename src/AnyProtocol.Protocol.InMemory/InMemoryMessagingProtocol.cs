@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Threading.Channels;
 using AnyProtocol.Abstraction;
+using AnyProtocol.Logging.Abstraction;
 using AnyProtocol.Protocol.Abstraction;
 
 namespace AnyProtocol.Protocol.InMemory;
@@ -8,8 +9,14 @@ namespace AnyProtocol.Protocol.InMemory;
 /// <summary>
 /// Implements in memory messaging messaging transport operations.
 /// </summary>
-public sealed class InMemoryMessagingProtocol : ISendTransport, ISubscriptionTransport, ITransportReadiness
+public sealed class InMemoryMessagingProtocol :
+    ISendTransport,
+    ISubscriptionTransport,
+    ITransportReadiness,
+    ITransportRuntimeAware
 {
+    private volatile ILogWriter _logger =
+        NullLogWriterFactory.Instance.CreateLogWriter(nameof(InMemoryMessagingProtocol));
     private readonly object _gate = new();
     private readonly Dictionary<string, List<Subscription>> _subscriptions =
         new(StringComparer.Ordinal);
@@ -31,6 +38,13 @@ public sealed class InMemoryMessagingProtocol : ISendTransport, ISubscriptionTra
                 nameof(options),
                 "SubscriptionQueueCapacity must be greater than zero.");
         }
+    }
+
+    /// <inheritdoc />
+    public void Attach(TransportRuntimeContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _logger = context.LogWriterFactory.CreateLogWriter(nameof(InMemoryMessagingProtocol));
     }
 
     /// <summary>
@@ -148,6 +162,7 @@ public sealed class InMemoryMessagingProtocol : ISendTransport, ISubscriptionTra
             options.MaxConcurrency,
             handler,
             RemoveSubscription,
+            _logger,
             _options.SubscriptionQueueCapacity);
 
         lock (_gate)
@@ -232,6 +247,7 @@ public sealed class InMemoryMessagingProtocol : ISendTransport, ISubscriptionTra
         private readonly Task[] _workers;
         private readonly Func<TransportEnvelope, CancellationToken, ValueTask> _handler;
         private readonly Action<Subscription> _remove;
+        private readonly ILogWriter _logger;
         private readonly object _acceptingGate = new();
         private bool _accepting = true;
         private int _disposed;
@@ -242,8 +258,10 @@ public sealed class InMemoryMessagingProtocol : ISendTransport, ISubscriptionTra
             int maxConcurrency,
             Func<TransportEnvelope, CancellationToken, ValueTask> handler,
             Action<Subscription> remove,
+            ILogWriter logger,
             int queueCapacity)
         {
+            _logger = logger;
             Channel = channel;
             ConsumerGroup = consumerGroup;
             _handler = handler;
@@ -333,20 +351,38 @@ public sealed class InMemoryMessagingProtocol : ISendTransport, ISubscriptionTra
                             break;
                         }
 
-                        handling = _handler(envelope, _stopping.Token);
+                        try
+                        {
+                            handling = _handler(envelope, _stopping.Token);
+                        }
+                        catch (Exception exception)
+                        {
+                            handling = ValueTask.FromException(exception);
+                        }
                     }
 
-                    await handling.ConfigureAwait(false);
+                    try
+                    {
+                        await handling.ConfigureAwait(false);
+                    }
+                    catch (MessageAdmissionRejectedException)
+                    {
+                        break;
+                    }
+                    catch (Exception exception) when (!_stopping.IsCancellationRequested)
+                    {
+                        // The transport does not redeliver, so the failure costs this message only.
+                        _logger.LogEvent(
+                            AnyProtocolLogEvents.UnhandledMessageError,
+                            LogSeverity.Error,
+                            "In-memory delivery from channel '{0}' was not processed.",
+                            exception,
+                            Channel);
+                    }
                 }
             }
-            catch (MessageAdmissionRejectedException)
+            catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
             {
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                _queue.Writer.TryComplete(exception);
-                _stopping.Cancel();
-                throw;
             }
         }
     }

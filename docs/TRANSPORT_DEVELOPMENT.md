@@ -73,6 +73,11 @@ interface. For emulated request/reply or streaming, the transport must expose
 both send and subscription contracts. Missing contracts fail during
 `LinkBuilder.Build`, before the bus starts.
 
+Implement `ITransportRuntimeAware` to log. Applications construct transports before the container
+exists, so the bus passes `TransportRuntimeContext.LogWriterFactory` to `Attach` before the first
+subscription. `Attach` can be called more than once. Never let a failed delivery or a stopped
+consumer go unreported.
+
 `ISubscriptionTransport.SubscribeAsync` returns an `ITransportSubscription`.
 Implement `StopAcceptingAsync` as the transport-specific quiesce operation and
 keep it separate from `DisposeAsync`: the bus uses the former during the

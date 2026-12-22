@@ -77,4 +77,20 @@ public static class AnyProtocolLogEvents
     /// The ZeroMQ pending outbound failure value.
     /// </summary>
     public const int ZeroMqPendingOutboundFailed = 1703;
+    /// <summary>
+    /// A transport subscription stopped consuming although nobody asked it to.
+    /// </summary>
+    public const int SubscriptionFaulted = 1800;
+    /// <summary>
+    /// A faulted transport subscription was recreated.
+    /// </summary>
+    public const int SubscriptionRestarted = 1801;
+    /// <summary>
+    /// The broker did not accept the acknowledgement of a processed message, which will be delivered again.
+    /// </summary>
+    public const int AcknowledgementRejected = 1802;
+    /// <summary>
+    /// A transport resource could not be released.
+    /// </summary>
+    public const int TransportCleanupFailed = 1803;
 }

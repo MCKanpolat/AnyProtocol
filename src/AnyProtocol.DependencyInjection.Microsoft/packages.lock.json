@@ -147,7 +147,8 @@
       "anyprotocol.protocol.abstraction": {
         "type": "Project",
         "dependencies": {
-          "AnyProtocol.Abstraction": "[1.0.0, )"
+          "AnyProtocol.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Logging.Abstraction": "[1.0.0, )"
         }
       },
       "anyprotocol.serializer.abstraction": {
@@ -272,7 +273,8 @@
       "anyprotocol.protocol.abstraction": {
         "type": "Project",
         "dependencies": {
-          "AnyProtocol.Abstraction": "[1.0.0, )"
+          "AnyProtocol.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Logging.Abstraction": "[1.0.0, )"
         }
       },
       "anyprotocol.serializer.abstraction": {
@@ -452,7 +454,8 @@
       "anyprotocol.protocol.abstraction": {
         "type": "Project",
         "dependencies": {
-          "AnyProtocol.Abstraction": "[1.0.0, )"
+          "AnyProtocol.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Logging.Abstraction": "[1.0.0, )"
         }
       },
       "anyprotocol.serializer.abstraction": {

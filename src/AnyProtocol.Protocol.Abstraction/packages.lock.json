@@ -33,6 +33,9 @@
       },
       "anyprotocol.abstraction": {
         "type": "Project"
+      },
+      "anyprotocol.logging.abstraction": {
+        "type": "Project"
       }
     },
     "net11.0": {
@@ -67,6 +70,9 @@
       },
       "anyprotocol.abstraction": {
         "type": "Project"
+      },
+      "anyprotocol.logging.abstraction": {
+        "type": "Project"
       }
     },
     "net8.0": {
@@ -100,6 +106,9 @@
         "contentHash": "OzKDcIRkeNJeC8qAsbn8yJXnfTLP1dtkWILe+T56Gf/z+IkAASi7sMqLqJQat08j5z/mRN5xVtoAwbkMNMoBUQ=="
       },
       "anyprotocol.abstraction": {
+        "type": "Project"
+      },
+      "anyprotocol.logging.abstraction": {
         "type": "Project"
       }
     }

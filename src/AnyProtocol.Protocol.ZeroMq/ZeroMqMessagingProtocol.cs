@@ -13,10 +13,15 @@ namespace AnyProtocol.Protocol.ZeroMq;
 /// <summary>
 /// Implements zero mq messaging messaging transport operations.
 /// </summary>
-public sealed class ZeroMqMessagingProtocol : ISendTransport, ISubscriptionTransport, ITransportReadiness
+public sealed class ZeroMqMessagingProtocol :
+    ISendTransport,
+    ISubscriptionTransport,
+    ITransportReadiness,
+    ITransportRuntimeAware
 {
     private readonly IEnvelopeCodec _codec;
-    private readonly ILogWriter _logger;
+    private volatile ILogWriter _logger =
+        NullLogWriterFactory.Instance.CreateLogWriter(nameof(ZeroMqMessagingProtocol));
     private readonly ZeroMqProtocolOptions _options;
     private readonly Channel<OutgoingMessage> _outbound;
     private readonly ConcurrentDictionary<string, SubscriptionSet> _subscriptions =
@@ -32,7 +37,7 @@ public sealed class ZeroMqMessagingProtocol : ISendTransport, ISubscriptionTrans
     /// </summary>
     /// <param name="options">The options that control the operation.</param>
     public ZeroMqMessagingProtocol(ZeroMqProtocolOptions options)
-        : this(options, new BinaryEnvelopeCodec(), null)
+        : this(options, new BinaryEnvelopeCodec())
     {
     }
 
@@ -41,19 +46,15 @@ public sealed class ZeroMqMessagingProtocol : ISendTransport, ISubscriptionTrans
     /// </summary>
     /// <param name="options">The options that control the operation.</param>
     /// <param name="codec">The envelope codec.</param>
-    /// <param name="logWriterFactory">The logging writer factory.</param>
     public ZeroMqMessagingProtocol(
         ZeroMqProtocolOptions options,
-        IEnvelopeCodec codec,
-        ILogWriterFactory? logWriterFactory = null)
+        IEnvelopeCodec codec)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(codec);
         options.Validate();
         _options = options;
         _codec = codec;
-        _logger = (logWriterFactory ?? NullLogWriterFactory.Instance)
-            .CreateLogWriter(nameof(ZeroMqMessagingProtocol));
         _outbound = Channel.CreateBounded<OutgoingMessage>(
             new BoundedChannelOptions(options.HighWatermark)
             {
@@ -69,6 +70,13 @@ public sealed class ZeroMqMessagingProtocol : ISendTransport, ISubscriptionTrans
                 TaskScheduler.Default)
             .Unwrap();
         _ready.Task.GetAwaiter().GetResult();
+    }
+
+    /// <inheritdoc />
+    public void Attach(TransportRuntimeContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        _logger = context.LogWriterFactory.CreateLogWriter(nameof(ZeroMqMessagingProtocol));
     }
 
     /// <summary>

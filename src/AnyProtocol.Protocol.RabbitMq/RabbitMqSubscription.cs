@@ -1,4 +1,5 @@
 using AnyProtocol.Abstraction;
+using AnyProtocol.Logging.Abstraction;
 using AnyProtocol.Protocol.Abstraction;
 using RabbitMQ.Client;
 using RabbitMQ.Client.Events;
@@ -215,6 +216,12 @@ internal sealed class RabbitMqSubscription : ITransportSubscription
         }
         catch (Exception exception)
         {
+            _owner.Logger.LogEvent(
+                AnyProtocolLogEvents.UnhandledMessageError,
+                LogSeverity.Error,
+                "RabbitMQ delivery from channel '{0}' was not processed.",
+                exception,
+                _sourceChannel);
             await HandleFailureAsync(delivery.DeliveryTag, envelope, exception, cancellation.Token);
         }
     }
@@ -268,8 +275,15 @@ internal sealed class RabbitMqSubscription : ITransportSubscription
         {
             await NegativeAcknowledgeIfOpenAsync(deliveryTag);
         }
-        catch
+        catch (Exception recoveryException)
         {
+            _owner.Logger.LogEvent(
+                AnyProtocolLogEvents.UnhandledMessageError,
+                LogSeverity.Error,
+                "RabbitMQ could not retry or dead-letter a failed delivery from channel '{0}'; " +
+                "it is returned to the queue.",
+                recoveryException,
+                _sourceChannel);
             await NegativeAcknowledgeIfOpenAsync(deliveryTag);
         }
     }

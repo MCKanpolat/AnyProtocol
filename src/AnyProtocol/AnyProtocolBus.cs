@@ -46,8 +46,14 @@ public sealed class AnyProtocolBus : IAnyProtocolBus, IAsyncDisposable
         _outboundLifetime = outboundLifetime ?? new OutboundOperationLifetime();
         _shutdownOptions = shutdownOptions ?? new ShutdownOptions();
         _shutdownOptions.Validate();
-        _logger = (logWriterFactory ?? NullLogWriterFactory.Instance)
-            .CreateLogWriter(nameof(AnyProtocolBus));
+        var writers = logWriterFactory ?? NullLogWriterFactory.Instance;
+        _logger = writers.CreateLogWriter(nameof(AnyProtocolBus));
+        var runtimeContext = new TransportRuntimeContext(writers);
+        foreach (var aware in transports.All.OfType<ITransportRuntimeAware>())
+        {
+            aware.Attach(runtimeContext);
+        }
+
         _subscriptionHost = new InboundSubscriptionHost(
             new InboundRouteTable(runtimePlan, transports),
             new InboundMessageRouter(dispatcher, _admission, _logger));
