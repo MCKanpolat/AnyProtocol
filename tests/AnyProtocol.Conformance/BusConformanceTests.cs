@@ -233,7 +233,7 @@ public abstract class BusConformanceTests
         Assert.True(probe.Logs.Contains(1800), "the fault was not logged");
     }
 
-    [SkippableFact(Skip = "Bilinen açık: PR-08")]
+    [SkippableFact]
     public async Task Full_inbound_queue_does_not_block_replies()
     {
         await using var topology = CreateTopology(new BusTopologySettings { QueueCapacity = 4 });

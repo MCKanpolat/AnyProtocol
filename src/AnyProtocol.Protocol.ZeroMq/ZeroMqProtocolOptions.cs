@@ -53,7 +53,7 @@ public sealed class ZeroMqProtocolOptions
     /// <summary>
     /// Gets or initializes the maximum messages queued for each local subscription.
     /// </summary>
-    /// <value>The capacity. Socket processing waits when the queue is full.</value>
+    /// <value>The capacity. While a queue is full, the socket is not read; sending continues.</value>
     public int SubscriptionQueueCapacity { get; init; } = 1_000;
 
     /// <summary>
