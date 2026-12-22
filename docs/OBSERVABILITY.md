@@ -26,6 +26,7 @@ Activities are named `anyprotocol {operation}` and use `Producer` for outbound a
 | `anyprotocol.transport.failures` | `Counter<long>` | `{failure}` |
 | `anyprotocol.messaging.retries` | `Counter<long>` | `{retry}` |
 | `anyprotocol.messaging.dead_letters` | `Counter<long>` | `{message}` |
+| `anyprotocol.messaging.discarded` | `Counter<long>` | `{message}` |
 | `anyprotocol.payload.messages` | `Counter<long>` | `{message}` |
 | `anyprotocol.payload.bytes` | `Counter<long>` | `By` |
 | `anyprotocol.payload.store.duration` | `Histogram<double>` | `s` |
@@ -34,7 +35,7 @@ Activities are named `anyprotocol {operation}` and use `Producer` for outbound a
 
 ## Tags and cardinality
 
-Operation, handler, active request/stream, retry, and dead-letter measurements use:
+Operation, handler, active request/stream, retry, dead-letter, and discarded measurements use:
 
 - `anyprotocol.contract`
 - `anyprotocol.method`
@@ -102,13 +103,13 @@ RabbitMQ contributes `Ready` only while its connection, channel, and exchange ar
 |---:|---|---|
 | 1000 | `OperationStarted` | `LoggingFilter` / Debug |
 | 1001 | `OperationCompleted` | `LoggingFilter` / Debug |
-| 1100 | `RetryScheduled` | Reserved; not emitted by the built-in logger |
+| 1100 | `RetryScheduled` | Delivery policy / Warning |
 | 1200 | `OperationTimedOut` | `LoggingFilter` / Error |
 | 1201 | `OperationCancelled` | `LoggingFilter` / Error |
 | 1300 | `OperationFaulted` | `LoggingFilter` / Error |
-| 1400 | `DeadLettered` | Reserved; not emitted by the built-in logger |
+| 1400 | `DeadLettered` | Delivery policy / Warning |
 | 1500 | `ReadinessFailed` | Reserved; not emitted by the built-in logger |
-| 1600 | `UnhandledMessageError` | `FaultMessageSender` / Error |
+| 1600 | `UnhandledMessageError` | Delivery policy (message dropped), `FaultMessageSender`, transports / Error |
 | 1601 | `FaultDeliveryFailed` | `FaultMessageSender` / Error |
 | 1602 | `ErrorHandlerFailed` | `FaultMessageSender` / Error |
 | 1603 | `RoutingFailed` | `InboundMessageRouter` / Warning or Error |
@@ -118,9 +119,9 @@ RabbitMQ contributes `Ready` only while its connection, channel, and exchange ar
 | 1701 | `ZeroMqDecodeFailed` | `ZeroMqMessagingProtocol` / Error |
 | 1702 | `ZeroMqHandlerFailed` | `ZeroMqMessagingProtocol` / Error |
 | 1703 | `ZeroMqPendingOutboundFailed` | `ZeroMqMessagingProtocol` / Error |
-| 1800 | `SubscriptionFaulted` | Kafka subscription / Error |
+| 1800 | `SubscriptionFaulted` | Kafka and RabbitMQ subscriptions / Error |
 | 1801 | `SubscriptionRestarted` | Reserved |
-| 1802 | `AcknowledgementRejected` | Reserved |
+| 1802 | `AcknowledgementRejected` | Kafka and RabbitMQ subscriptions / Warning |
 | 1803 | `TransportCleanupFailed` | RabbitMQ transport / Warning |
 
 Transports log through the host's `ILogWriterFactory`, which the bus hands to every transport that

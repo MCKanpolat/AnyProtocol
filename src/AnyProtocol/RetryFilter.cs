@@ -141,7 +141,11 @@ public sealed class RetryFilter : IMessageFilter
                     IsRetryable(exception))
                 {
                     AnyProtocolDiagnostics.RecordRetry(context);
-                    var delay = GetDelay(attempt);
+                    var delay = BackoffDelay.Compute(
+                        attempt,
+                        _options.InitialDelay,
+                        _options.MaxDelay,
+                        _options.JitterFactor);
                     if (delay > TimeSpan.Zero)
                     {
                         try
@@ -168,19 +172,6 @@ public sealed class RetryFilter : IMessageFilter
             throw new TimeoutException(
                 $"Retry operation exceeded the total time limit of {_options.MaxTotalTime}.");
         }
-    }
-
-    private TimeSpan GetDelay(int failedAttempt)
-    {
-        var exponentialMilliseconds = _options.InitialDelay.TotalMilliseconds *
-                                      Math.Pow(2, failedAttempt - 1);
-        var cappedMilliseconds = Math.Min(
-            exponentialMilliseconds,
-            _options.MaxDelay.TotalMilliseconds);
-        var jitterMultiplier = 1 +
-                               (Random.Shared.NextDouble() * 2 - 1) *
-                               _options.JitterFactor;
-        return TimeSpan.FromMilliseconds(Math.Max(0, cappedMilliseconds * jitterMultiplier));
     }
 
     private static bool IsRetryable(Exception exception)

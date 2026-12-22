@@ -7,8 +7,6 @@ namespace AnyProtocol.Protocol.RabbitMq;
 
 internal static class RabbitMqEnvelopeMapper
 {
-    internal const string DeliveryAttemptHeader = "cl-delivery-attempt";
-
     private static readonly HashSet<string> NativeHeaders = new(StringComparer.OrdinalIgnoreCase)
     {
         HeaderNames.MessageId,
@@ -18,15 +16,9 @@ internal static class RabbitMqEnvelopeMapper
         HeaderNames.SentAt
     };
 
-    public static BasicProperties ToProperties(
-        TransportEnvelope envelope,
-        int deliveryAttempt)
+    public static BasicProperties ToProperties(TransportEnvelope envelope)
     {
         ArgumentNullException.ThrowIfNull(envelope);
-        if (deliveryAttempt <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(deliveryAttempt));
-        }
 
         var properties = new BasicProperties
         {
@@ -35,10 +27,7 @@ internal static class RabbitMqEnvelopeMapper
             CorrelationId = envelope.Headers[HeaderNames.CorrelationId],
             ReplyTo = envelope.Headers[HeaderNames.ReplyTo],
             ContentType = envelope.Headers[HeaderNames.ContentType],
-            Headers = new Dictionary<string, object?>
-            {
-                [DeliveryAttemptHeader] = deliveryAttempt
-            }
+            Headers = new Dictionary<string, object?>()
         };
 
         if (DateTimeOffset.TryParse(
@@ -52,11 +41,7 @@ internal static class RabbitMqEnvelopeMapper
 
         foreach (var header in envelope.Headers)
         {
-            if (!NativeHeaders.Contains(header.Key) &&
-                !string.Equals(
-                    header.Key,
-                    DeliveryAttemptHeader,
-                    StringComparison.OrdinalIgnoreCase))
+            if (!NativeHeaders.Contains(header.Key))
             {
                 properties.Headers[header.Key] = Encoding.UTF8.GetBytes(header.Value);
             }

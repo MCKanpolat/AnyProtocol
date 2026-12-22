@@ -1,3 +1,5 @@
+using AnyProtocol.Protocol.Abstraction;
+
 namespace AnyProtocol.Protocol.Kafka;
 
 /// <summary>
@@ -58,6 +60,10 @@ public sealed record KafkaProtocolOptions
     /// </summary>
     /// <value>true when enable dead letter applies; otherwise, false.</value>
     public bool EnableDeadLetter { get; init; } = true;
+
+    /// <summary>Gets the factory that decides what a dead-letter record retains.</summary>
+    public IDeadLetterEnvelopeFactory DeadLetterEnvelopeFactory { get; init; } =
+        new DeadLetterEnvelopeFactory();
 
     /// <summary>
     /// Gets or initializes the subscription startup timeout.

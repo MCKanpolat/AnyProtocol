@@ -101,6 +101,7 @@ Channels cannot contain `{`, `}`, `?`, `#`, empty path segments, or whitespace-o
 | `ReplyTopicRetention` | 5 minutes |
 | `DeadLetterSuffix` | `.dead-letter` |
 | `EnableDeadLetter` | `true` |
+| `DeadLetterEnvelopeFactory` | `DeadLetterEnvelopeFactory` (keeps the body) |
 | `SubscriptionStartupTimeout` | 30 seconds |
 | `ConsumerPollInterval` | 100 milliseconds |
 | `ProducerFlushTimeout` | 10 seconds |
@@ -130,10 +131,9 @@ The high watermark must be positive and poll interval non-negative.
 | `ExchangeName` | `anyprotocol` |
 | `RoutingKeyPrefix` | `null` |
 | `PrefetchCount` | 32 |
-| `MaxDeliveryAttempts` | 5 |
-| `ShouldRetryHandlerException` | Retry except cancellation |
 | `EnableDeadLetter` | `true` |
 | `DeadLetterSuffix` | `.dead-letter` |
+| `DeadLetterEnvelopeFactory` | `DeadLetterEnvelopeFactory` (keeps the body) |
 | `ConfirmTimeout` | 10 seconds |
 | `ReadinessTimeout` | 2 seconds |
 | `NetworkRecoveryInterval` | 5 seconds |
@@ -231,6 +231,62 @@ link.AddClientFilter(new RetryFilter(new RetryOptions
 ```
 
 `RetryOptions` defaults are one attempt, 100 ms initial delay, 5 s maximum delay, 0.2 jitter, and no total-time limit. The filter retries only methods marked `[Idempotent]`, and only `TimeoutException`, `IOException`, or `AnyProtocolFaultException` whose fault has `Retryable = true`. The attribute does not store idempotency keys or deduplicate delivery.
+
+These settings belong to the client. A server never retries a request; it answers with a fault.
+
+## Delivery policy of one-way messages
+
+Events, and sends that expect no reply, have nobody to answer. The bus decides what happens when
+their handler fails:
+
+```csharp
+link.AddEventHandler<OrderPlaced, ShipOrder>(events => events
+    .UseProtocol(ProtocolKey.RabbitMq)
+    .ConsumerGroup("shipping")
+    .WithDelivery(new DeliveryPolicy
+    {
+        MaxAttempts = 8,
+        MaxDelay = TimeSpan.FromSeconds(30)
+    }));
+```
+
+`AddServer` options offer the same `WithDelivery` for one-way contract methods.
+
+| `DeliveryPolicy` property | Default |
+|---|---|
+| `MaxAttempts` | 5, including the first |
+| `InitialDelay` | 100 ms, doubled after each attempt |
+| `MaxDelay` | 5 seconds |
+| `JitterFactor` | 0.2 |
+| `ShouldRetry` | `DeliveryFailureClassifier.IsTransient` |
+| `DiscardFailedMessages` | `false` |
+
+- A handler acknowledges a message by returning and refuses it by throwing.
+- The default classifier treats deserialization, validation, non-retryable faults, and
+  non-retryable large-payload failures as permanent; everything else is retried.
+- Attempts run inside the delivery, so other consumer groups do not see the message again. A
+  retrying message keeps its place in its subscription until it settles.
+- A permanent or exhausted message goes to the transport's dead-letter channel with its body and
+  `cl-dead-letter-attempts`. It is acknowledged only after that write is confirmed. When dead-lettering
+  is disabled, the subscription stops and readiness reports `NotReady` instead of losing the message.
+- Transports without a dead-letter channel (InMemory, ZeroMQ), and policies with
+  `DiscardFailedMessages`, drop the message, log `UnhandledMessageError`, and count it in
+  `anyprotocol.messaging.discarded`.
+- Shutdown ends a pending backoff and leaves the message with the broker.
+- REST and gRPC hosts attempt once, because their caller is waiting and retries itself.
+
+A dead-lettered large payload keeps only its store reference. Set the payload `TimeToLive` longer
+than the time you need to inspect and replay the dead-letter channel.
+
+The dead-letter envelope keeps the body and an allowlist of framework headers. Configure the
+transport's `DeadLetterEnvelopeFactory` to omit or fingerprint the body, or to keep application
+headers. Credential headers are never copied:
+
+```csharp
+DeadLetterEnvelopeFactory = new DeadLetterEnvelopeFactory(
+    bodyPolicy: DeadLetterBodyPolicy.Omit,
+    allowedHeaders: [.. DeadLetterEnvelopeFactory.DefaultAllowedHeaders, "x-tenant"])
+```
 
 Configure a durable inbox separately:
 

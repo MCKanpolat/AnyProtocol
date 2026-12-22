@@ -39,10 +39,9 @@ internal sealed class FaultMessageSender
         ArgumentNullException.ThrowIfNull(transport);
         ArgumentNullException.ThrowIfNull(exception);
 
-        var replyTo = request.Headers[HeaderNames.ReplyTo];
         await NotifyErrorHandlersAsync(request, method, exception, cancellationToken)
             .ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(replyTo))
+        if (string.IsNullOrWhiteSpace(request.Headers[HeaderNames.ReplyTo]))
         {
             if (_errorHandlers.Count == 0)
             {
@@ -59,6 +58,17 @@ internal sealed class FaultMessageSender
             return;
         }
 
+        await SendReplyAsync(request, transport, exception, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Sends the fault to the reply channel of the request.</summary>
+    public async ValueTask SendReplyAsync(
+        TransportEnvelope request,
+        IMessagingProtocol transport,
+        Exception exception,
+        CancellationToken cancellationToken)
+    {
+        var replyTo = request.Headers[HeaderNames.ReplyTo]!;
         var fault = CreateFault(exception);
         var body = await _serializer.SerializeAsync(fault, cancellationToken).ConfigureAwait(false);
         try
@@ -98,38 +108,6 @@ internal sealed class FaultMessageSender
         return new TransportEnvelope(
             _envelopeFactory.CreateResponseHeaders(request.Headers, MessageType.Fault),
             body);
-    }
-
-    public async ValueTask<bool> TrySendToDeadLetterAsync(
-        TransportEnvelope request,
-        ContractMethodDescriptor? method,
-        IMessagingProtocol transport,
-        string channel,
-        string contractName,
-        string? methodName,
-        string protocolName,
-        Exception exception,
-        CancellationToken cancellationToken)
-    {
-        if (transport is not IDeadLetterTransport deadLetterTransport)
-        {
-            return false;
-        }
-
-        await NotifyErrorHandlersAsync(request, method, exception, cancellationToken)
-            .ConfigureAwait(false);
-        await deadLetterTransport.SendToDeadLetterAsync(
-                channel,
-                request,
-                exception,
-                cancellationToken)
-            .ConfigureAwait(false);
-        AnyProtocolDiagnostics.RecordDeadLetter(
-            request.Headers,
-            contractName,
-            methodName,
-            protocolName);
-        return true;
     }
 
     public async ValueTask NotifyErrorHandlersAsync(

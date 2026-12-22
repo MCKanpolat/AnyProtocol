@@ -87,3 +87,10 @@ callback. New callbacks must not be admitted after quiesce begins.
 If a callback races with the shared admission gate and throws
 `MessageAdmissionRejectedException`, durable transports must requeue or leave the
 delivery uncommitted; it is a shutdown signal, not a handler fault or dead-letter case.
+
+The handler contract is the whole failure protocol: return means acknowledge, throw means do not.
+A transport never retries, classifies, or dead-letters on its own, because the bus already did
+before the exception reached it. Redeliver after a short growing delay. A durable transport that
+supports dead-lettering implements `IDeadLetterTransport`; when it cannot write there, it throws
+`DeadLetterUnavailableException`, and a delivery that receives it must stop consuming and report
+`NotReady` through `ITransportReadiness`.

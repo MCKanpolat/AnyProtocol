@@ -20,11 +20,12 @@ public sealed class ArchitecturePlanTests
             .Select(static field => field.FieldType)
             .ToArray();
 
-        Assert.Equal(6, fieldTypes.Length);
+        Assert.Equal(7, fieldTypes.Length);
         Assert.Contains(typeof(RequestMessageDispatcher), fieldTypes);
         Assert.Contains(typeof(StreamMessageDispatcher), fieldTypes);
         Assert.Contains(typeof(EventMessageDispatcher), fieldTypes);
         Assert.Contains(typeof(FaultMessageSender), fieldTypes);
+        Assert.Contains(typeof(OneWayDeliveryExecutor), fieldTypes);
         Assert.Contains(typeof(LargePayloadMaterializer), fieldTypes);
         Assert.Contains(typeof(LargePayloadOffloader), fieldTypes);
     }

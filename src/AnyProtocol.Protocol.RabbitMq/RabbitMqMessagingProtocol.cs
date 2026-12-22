@@ -100,18 +100,16 @@ public sealed class RabbitMqMessagingProtocol :
         ArgumentNullException.ThrowIfNull(exception);
         if (!_options.EnableDeadLetter)
         {
-            throw new InvalidOperationException(
-                $"RabbitMQ handler for channel '{channel}' failed and dead-letter publishing is disabled.",
+            throw new DeadLetterUnavailableException(
+                $"A message of RabbitMQ channel '{channel}' failed and dead-letter publishing is disabled.",
                 exception);
         }
 
-        var deadLetter = new DeadLetterEnvelopeFactory().Create(channel, envelope, exception);
-        var attempt = GetDeliveryAttempt(envelope);
+        var deadLetter = _options.DeadLetterEnvelopeFactory.Create(channel, envelope, exception);
         await PublishConfirmedAsync(
             _topology.DeadLetterExchange,
             _topology.RoutingKey(channel),
             new TransportEnvelope(new MessageHeaders(deadLetter.Headers), deadLetter.Body),
-            attempt,
             declareDeadLetterTopology: true,
             cancellationToken);
     }
@@ -143,6 +141,11 @@ public sealed class RabbitMqMessagingProtocol :
         if (Volatile.Read(ref _disposed) != 0)
         {
             return TransportReadinessResult.NotReady("The RabbitMQ transport is disposed.");
+        }
+
+        if (_subscriptions.Values.Any(static subscription => subscription.IsFaulted))
+        {
+            return TransportReadinessResult.NotReady("A RabbitMQ subscription is faulted.");
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -239,34 +242,19 @@ public sealed class RabbitMqMessagingProtocol :
             _options.ExchangeName,
             _topology.RoutingKey(channel),
             envelope,
-            deliveryAttempt: 1,
             declareDeadLetterTopology: false,
             cancellationToken);
     }
-
-    internal ValueTask RepublishAsync(
-        string channel,
-        TransportEnvelope envelope,
-        int deliveryAttempt,
-        CancellationToken cancellationToken)
-        => PublishConfirmedAsync(
-            _options.ExchangeName,
-            _topology.RoutingKey(channel),
-            envelope,
-            deliveryAttempt,
-            declareDeadLetterTopology: false,
-            cancellationToken);
 
     private async ValueTask PublishConfirmedAsync(
         string exchange,
         string routingKey,
         TransportEnvelope envelope,
-        int deliveryAttempt,
         bool declareDeadLetterTopology,
         CancellationToken cancellationToken)
     {
         var publishChannel = await EnsureConnectedAsync(cancellationToken);
-        var properties = RabbitMqEnvelopeMapper.ToProperties(envelope, deliveryAttempt);
+        var properties = RabbitMqEnvelopeMapper.ToProperties(envelope);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(_options.ConfirmTimeout);
 
@@ -361,22 +349,6 @@ public sealed class RabbitMqMessagingProtocol :
         return subscription;
     }
 
-    internal int GetDeliveryAttempt(TransportEnvelope envelope)
-        => int.TryParse(
-                envelope.Headers[RabbitMqEnvelopeMapper.DeliveryAttemptHeader],
-                System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture,
-                out var attempt) && attempt > 0
-            ? attempt
-            : 1;
-
-    internal bool ShouldRetry(Exception exception)
-        => _options.ShouldRetryHandlerException(exception);
-
-    internal int MaxDeliveryAttempts => _options.MaxDeliveryAttempts;
-
-    internal bool DeadLetterEnabled => _options.EnableDeadLetter;
-
     private async ValueTask<IChannel> EnsureConnectedAsync(CancellationToken cancellationToken)
     {
         if (_connection?.IsOpen == true && _publishChannel?.IsOpen == true)
@@ -453,12 +425,7 @@ public sealed class RabbitMqMessagingProtocol :
             throw new ArgumentOutOfRangeException(nameof(options.PrefetchCount));
         }
 
-        if (options.MaxDeliveryAttempts <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(options.MaxDeliveryAttempts));
-        }
-
-        ArgumentNullException.ThrowIfNull(options.ShouldRetryHandlerException);
+        ArgumentNullException.ThrowIfNull(options.DeadLetterEnvelopeFactory);
         if (options.EnableDeadLetter)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(options.DeadLetterSuffix);

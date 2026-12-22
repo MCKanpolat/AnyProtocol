@@ -11,11 +11,7 @@ public sealed class RabbitMqEnvelopeMapperTests
     public void Invalid_inputs_are_rejected_before_mapping()
     {
         Assert.Throws<ArgumentNullException>(
-            () => RabbitMqEnvelopeMapper.ToProperties(null!, 1));
-        Assert.Throws<ArgumentOutOfRangeException>(
-            () => RabbitMqEnvelopeMapper.ToProperties(
-                new TransportEnvelope(new MessageHeaders(), ReadOnlyMemory<byte>.Empty),
-                0));
+            () => RabbitMqEnvelopeMapper.ToProperties(null!));
         Assert.Throws<ArgumentNullException>(
             () => RabbitMqEnvelopeMapper.FromDelivery(null!, ReadOnlyMemory<byte>.Empty));
     }
@@ -36,7 +32,7 @@ public sealed class RabbitMqEnvelopeMapperTests
             },
             Encoding.UTF8.GetBytes("payload"));
 
-        var properties = RabbitMqEnvelopeMapper.ToProperties(envelope, deliveryAttempt: 2);
+        var properties = RabbitMqEnvelopeMapper.ToProperties(envelope);
         var roundTrip = RabbitMqEnvelopeMapper.FromDelivery(properties, envelope.Body);
 
         Assert.Equal(DeliveryModes.Persistent, properties.DeliveryMode);
@@ -51,7 +47,6 @@ public sealed class RabbitMqEnvelopeMapperTests
         Assert.Equal("application/json", roundTrip.Headers[HeaderNames.ContentType]);
         Assert.Equal(sentAt.ToString("O"), roundTrip.Headers[HeaderNames.SentAt]);
         Assert.Equal("custom-value", roundTrip.Headers["X-CUSTOM"]);
-        Assert.Equal("2", roundTrip.Headers[RabbitMqEnvelopeMapper.DeliveryAttemptHeader]);
         Assert.Equal("payload", Encoding.UTF8.GetString(roundTrip.Body.Span));
     }
 
@@ -62,8 +57,7 @@ public sealed class RabbitMqEnvelopeMapperTests
 
         var envelope = RabbitMqEnvelopeMapper.FromDelivery(
             RabbitMqEnvelopeMapper.ToProperties(
-                new TransportEnvelope(new MessageHeaders(), body),
-                deliveryAttempt: 1),
+                new TransportEnvelope(new MessageHeaders(), body)),
             body);
         body[0] = 9;
 
@@ -104,8 +98,7 @@ public sealed class RabbitMqEnvelopeMapperTests
         var properties = RabbitMqEnvelopeMapper.ToProperties(
             new TransportEnvelope(
                 new MessageHeaders { [HeaderNames.SentAt] = "not-a-timestamp" },
-                ReadOnlyMemory<byte>.Empty),
-            1);
+                ReadOnlyMemory<byte>.Empty));
 
         Assert.False(properties.IsTimestampPresent());
     }

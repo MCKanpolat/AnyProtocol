@@ -18,6 +18,7 @@ public sealed class MessageDispatcher
     private readonly StreamMessageDispatcher _streamDispatcher;
     private readonly EventMessageDispatcher _eventDispatcher;
     private readonly FaultMessageSender _faultMessageSender;
+    private readonly OneWayDeliveryExecutor _oneWayDelivery;
     private readonly LargePayloadMaterializer _payloadMaterializer;
     private readonly LargePayloadOffloader _payloadOffloader;
 
@@ -57,6 +58,9 @@ public sealed class MessageDispatcher
             messageEnvelopeFactory,
             errorHandlers ?? [],
             logWriterFactory ?? NullLogWriterFactory.Instance);
+        _oneWayDelivery = new OneWayDeliveryExecutor(
+            _faultMessageSender,
+            logWriterFactory ?? NullLogWriterFactory.Instance);
         _requestDispatcher = new RequestMessageDispatcher(
             resolverFactory,
             serializer,
@@ -76,8 +80,7 @@ public sealed class MessageDispatcher
             resolverFactory,
             serializer,
             configuredFilters,
-            handlerInvoker,
-            _faultMessageSender);
+            handlerInvoker);
         _payloadMaterializer = payloadMaterializer ?? new LargePayloadMaterializer(
             new LargePayloadStoreRegistry([]),
             new DefaultDateTimeProvider());
@@ -85,7 +88,8 @@ public sealed class MessageDispatcher
     }
 
     /// <summary>
-    /// Performs the dispatch async operation.
+    /// Dispatches a message for a host whose caller waits for the outcome. A failed one-way message
+    /// is attempted once and then replied to or dead-lettered.
     /// </summary>
     /// <param name="registration">The registration.</param>
     /// <param name="method">The method.</param>
@@ -94,14 +98,88 @@ public sealed class MessageDispatcher
     /// <param name="cancellationToken">The token used to cancel the operation.</param>
     /// <param name="protocol">The protocol registration key.</param>
     /// <returns>A task that represents the asynchronous operation.</returns>
-    public async ValueTask DispatchAsync(
+    public ValueTask DispatchAsync(
         ServerRegistration registration,
         ContractMethodDescriptor method,
         TransportEnvelope envelope,
         IMessagingProtocol transport,
         CancellationToken cancellationToken = default,
         ProtocolKey? protocol = null)
+        => DispatchAsync(
+            registration,
+            method,
+            envelope,
+            transport,
+            retryInProcess: false,
+            CancellationToken.None,
+            cancellationToken,
+            protocol);
+
+    /// <summary>Dispatches a message received by a subscription of the bus.</summary>
+    internal ValueTask DeliverAsync(
+        ServerRegistration registration,
+        ContractMethodDescriptor method,
+        TransportEnvelope envelope,
+        IMessagingProtocol transport,
+        CancellationToken stopRetrying,
+        CancellationToken cancellationToken,
+        ProtocolKey? protocol)
+        => DispatchAsync(
+            registration,
+            method,
+            envelope,
+            transport,
+            retryInProcess: true,
+            stopRetrying,
+            cancellationToken,
+            protocol);
+
+    private async ValueTask DispatchAsync(
+        ServerRegistration registration,
+        ContractMethodDescriptor method,
+        TransportEnvelope envelope,
+        IMessagingProtocol transport,
+        bool retryInProcess,
+        CancellationToken stopRetrying,
+        CancellationToken cancellationToken,
+        ProtocolKey? protocol)
     {
+        ArgumentNullException.ThrowIfNull(registration);
+        ArgumentNullException.ThrowIfNull(method);
+        ArgumentNullException.ThrowIfNull(envelope);
+        ArgumentNullException.ThrowIfNull(transport);
+
+        if (IsOneWay(envelope))
+        {
+            await _oneWayDelivery.ExecuteAsync(
+                    new OneWayDelivery(
+                        envelope,
+                        transport,
+                        method.Channel,
+                        method.ContractName,
+                        method,
+                        protocol?.Value ?? registration.TransportName),
+                    registration.Delivery,
+                    async (attempt, token) =>
+                    {
+                        var payload = await _payloadMaterializer.MaterializeAsync(attempt, token)
+                            .ConfigureAwait(false);
+                        await _requestDispatcher.HandleAsync(
+                                registration,
+                                method,
+                                payload,
+                                transport,
+                                token,
+                                protocol)
+                            .ConfigureAwait(false);
+                    },
+                    retryInProcess,
+                    stopRetrying,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            return;
+        }
+
         TransportEnvelope materialized;
         try
         {
@@ -127,6 +205,9 @@ public sealed class MessageDispatcher
             cancellationToken,
             protocol).ConfigureAwait(false);
     }
+
+    private static bool IsOneWay(TransportEnvelope envelope)
+        => envelope.Headers.Get(HeaderNames.MessageType, MessageType.Request) == MessageType.Event;
 
     internal async ValueTask<DispatchInvocationResult> InvokeAsync(
         ServerRegistration registration,
@@ -219,7 +300,8 @@ public sealed class MessageDispatcher
     }
 
     /// <summary>
-    /// Performs the dispatch routing fault async operation.
+    /// Settles a message no handler is registered for: a waiting caller gets a fault, and a one-way
+    /// message is dead-lettered where the transport can.
     /// </summary>
     /// <param name="envelope">The transport envelope to process.</param>
     /// <param name="transport">The transport.</param>
@@ -231,68 +313,91 @@ public sealed class MessageDispatcher
         IMessagingProtocol transport,
         string message,
         CancellationToken cancellationToken = default)
-        => _faultMessageSender.SendAsync(
-            envelope,
-            method: null,
-            transport,
-            new AnyProtocolFaultException(new FaultMessage("route_not_found", message)),
-            cancellationToken);
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+        var failure = new AnyProtocolFaultException(new FaultMessage("route_not_found", message));
+        var channel = envelope.Headers[HeaderNames.Channel];
+        return IsOneWay(envelope) && !string.IsNullOrWhiteSpace(channel)
+            ? _oneWayDelivery.CompleteFailedAsync(
+                new OneWayDelivery(
+                    envelope,
+                    transport,
+                    channel,
+                    envelope.Headers[HeaderNames.Contract] ?? "unknown",
+                    Method: null,
+                    "unknown"),
+                new DeliveryPolicy(),
+                failure,
+                attempts: 1,
+                cancellationToken)
+            : _faultMessageSender.SendAsync(envelope, method: null, transport, failure, cancellationToken);
+    }
 
     /// <summary>
-    /// Performs the dispatch event async operation.
+    /// Dispatches an event for a host whose caller waits for the outcome. A failed event is
+    /// attempted once and then replied to or dead-lettered.
     /// </summary>
     /// <param name="registration">The registration.</param>
     /// <param name="envelope">The transport envelope to process.</param>
     /// <param name="transport">The transport.</param>
     /// <param name="cancellationToken">The token used to cancel the operation.</param>
     /// <returns>A task that represents the asynchronous operation.</returns>
-    public async ValueTask DispatchEventAsync(
+    public ValueTask DispatchEventAsync(
         EventRegistration registration,
         TransportEnvelope envelope,
         IMessagingProtocol transport,
         CancellationToken cancellationToken = default)
-    {
-        TransportEnvelope materialized;
-        try
-        {
-            materialized = await _payloadMaterializer.MaterializeAsync(envelope, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (LargePayloadException exception)
-        {
-            if (exception.Retryable)
-            {
-                throw;
-            }
-
-            var deadLettered = await _faultMessageSender.TrySendToDeadLetterAsync(
-                    envelope,
-                    method: null,
-                    transport,
-                    registration.Channel,
-                    registration.EventType.FullName ?? registration.EventType.Name,
-                    methodName: null,
-                    registration.TransportName,
-                    exception,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            if (!deadLettered)
-            {
-                await _faultMessageSender.SendAsync(
-                        envelope,
-                        method: null,
-                        transport,
-                        exception,
-                        cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            return;
-        }
-        await _eventDispatcher.DispatchAsync(
+        => DispatchEventAsync(
             registration,
-            materialized,
+            envelope,
             transport,
-            cancellationToken).ConfigureAwait(false);
-    }
+            retryInProcess: false,
+            CancellationToken.None,
+            cancellationToken);
 
+    /// <summary>Dispatches an event received by a subscription of the bus.</summary>
+    internal ValueTask DeliverEventAsync(
+        EventRegistration registration,
+        TransportEnvelope envelope,
+        IMessagingProtocol transport,
+        CancellationToken stopRetrying,
+        CancellationToken cancellationToken)
+        => DispatchEventAsync(
+            registration,
+            envelope,
+            transport,
+            retryInProcess: true,
+            stopRetrying,
+            cancellationToken);
+
+    private ValueTask DispatchEventAsync(
+        EventRegistration registration,
+        TransportEnvelope envelope,
+        IMessagingProtocol transport,
+        bool retryInProcess,
+        CancellationToken stopRetrying,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(registration);
+        ArgumentNullException.ThrowIfNull(envelope);
+        ArgumentNullException.ThrowIfNull(transport);
+        return _oneWayDelivery.ExecuteAsync(
+            new OneWayDelivery(
+                envelope,
+                transport,
+                registration.Channel,
+                registration.EventType.FullName ?? registration.EventType.Name,
+                Method: null,
+                registration.TransportName),
+            registration.Delivery,
+            async (attempt, token) =>
+            {
+                var payload = await _payloadMaterializer.MaterializeAsync(attempt, token).ConfigureAwait(false);
+                await _eventDispatcher.HandleAsync(registration, payload, transport, token)
+                    .ConfigureAwait(false);
+            },
+            retryInProcess,
+            stopRetrying,
+            cancellationToken);
+    }
 }

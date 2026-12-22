@@ -517,6 +517,9 @@ public sealed record ServerRegistration(
     /// </summary>
     /// <value>The transport name.</value>
     public string TransportName => Protocols[0].Value;
+
+    /// <summary>Gets the failure policy of one-way methods.</summary>
+    public DeliveryPolicy Delivery { get; init; } = new();
 }
 
 /// <summary>
@@ -576,4 +579,7 @@ public sealed record EventRegistration(
     /// </summary>
     /// <value>The required ordering.</value>
     public TransportOrdering RequiredOrdering { get; init; }
+
+    /// <summary>Gets the failure policy of this consumer.</summary>
+    public DeliveryPolicy Delivery { get; init; } = new();
 }

@@ -25,7 +25,7 @@ public abstract class BusConformanceTests
 
     protected abstract BusTopology CreateTopology(BusTopologySettings settings);
 
-    [SkippableFact(Skip = "Bilinen açık: PR-05")]
+    [SkippableFact]
     public async Task Transient_event_failure_is_retried_until_success()
     {
         await using var topology = CreateTopology(new BusTopologySettings());
@@ -50,7 +50,7 @@ public abstract class BusConformanceTests
         }
     }
 
-    [SkippableFact(Skip = "Bilinen açık: PR-05")]
+    [SkippableFact]
     public async Task Exhausted_event_failure_preserves_body_in_dead_letter()
     {
         await using var topology = CreateTopology(new BusTopologySettings());
@@ -70,7 +70,7 @@ public abstract class BusConformanceTests
         Assert.Equal(5, probe.AttemptsFor("exhausted"));
     }
 
-    [SkippableFact(Skip = "Bilinen açık: PR-05")]
+    [SkippableFact]
     public async Task Retry_does_not_redeliver_to_other_consumer_groups()
     {
         await using var topology = CreateTopology(new BusTopologySettings());
@@ -98,7 +98,7 @@ public abstract class BusConformanceTests
         Assert.Equal(1, healthy.Probe.AttemptsFor("fan-out"));
     }
 
-    [SkippableFact(Skip = "Bilinen açık: PR-05")]
+    [SkippableFact]
     public async Task Dead_letter_publish_failure_does_not_acknowledge()
     {
         await using var topology = CreateTopology(new BusTopologySettings());
@@ -116,6 +116,36 @@ public abstract class BusConformanceTests
 
         Assert.NotNull(deadLetter);
         Assert.True(probe.AttemptsFor("dead-letter-outage") >= 2, "the message was not redelivered");
+    }
+
+    [SkippableFact]
+    public async Task Shutdown_during_backoff_returns_the_message_to_the_broker()
+    {
+        await using var topology = CreateTopology(new BusTopologySettings());
+        Skip.IfNot(topology.HasDeadLetter, "The transport does not keep messages.");
+        var slow = new DeliveryPolicy
+        {
+            InitialDelay = TimeSpan.FromMinutes(1),
+            MaxDelay = TimeSpan.FromMinutes(1)
+        };
+        await using (var first = await BusHost.StartAsync(
+                         topology.CreateServerTransport(),
+                         link => link.AddEventHandler<BusEvent, BusEventHandler>(
+                             options => options.UseTransport("bus").ConsumerGroup("workers").WithDelivery(slow))))
+        {
+            first.Probe.OnEvent = _ => throw new IOException("transient");
+            await first.Get<IEventPublisher<BusEvent>>().PublishAsync(new BusEvent { Id = "backoff" });
+            await EventuallyAsync(() => first.Probe.AttemptsFor("backoff") == 1, "the event was not attempted");
+
+            await first.StopAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20));
+        }
+
+        await using var second = await BusHost.StartAsync(
+            topology.CreateServerTransport(),
+            link => link.AddEventHandler<BusEvent, BusEventHandler>(
+                options => options.UseTransport("bus").ConsumerGroup("workers")));
+
+        await EventuallyAsync(() => second.Probe.Handled.Contains("backoff"), "the message was lost");
     }
 
     [SkippableFact(Skip = "Bilinen açık: PR-06")]
@@ -184,7 +214,7 @@ public abstract class BusConformanceTests
             "messages after the slow handler were not processed");
     }
 
-    [SkippableFact(Skip = "Bilinen açık: PR-07")]
+    [SkippableFact]
     public async Task Faulted_subscription_reports_not_ready()
     {
         await using var topology = CreateTopology(new BusTopologySettings { DeadLetterEnabled = false });

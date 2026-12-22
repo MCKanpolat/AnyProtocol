@@ -1,4 +1,6 @@
 using AnyProtocol.Abstraction;
+using AnyProtocol.Configuration;
+using AnyProtocol.Conformance;
 using AnyProtocol.Protocol.Abstraction;
 using RabbitMQ.Client;
 
@@ -10,25 +12,21 @@ public sealed class RabbitMqRetryTests(RabbitMqFixture fixture)
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(20);
 
     [SkippableFact]
-    public async Task Transient_failure_republishes_with_incremented_delivery_attempt()
+    public async Task Failed_delivery_returns_to_the_queue_until_the_handler_accepts_it()
     {
         fixture.RequireRabbitMq();
-        var options = fixture.CreateOptions() with { MaxDeliveryAttempts = 3 };
+        var options = fixture.CreateOptions();
+        await using var probe = await DeadLetterProbe.CreateAsync(options);
         await using var transport = new RabbitMqMessagingProtocol(options);
-        var attempts = new List<string?>();
+        var calls = 0;
         var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-
         await using var subscription = await transport.SubscribeAsync(
-            "orders.retry",
-            (envelope, _) =>
+            "orders.requeued",
+            (_, _) =>
             {
-                lock (attempts)
+                if (Interlocked.Increment(ref calls) < 3)
                 {
-                    attempts.Add(envelope.Headers[RabbitMqEnvelopeMapper.DeliveryAttemptHeader]);
-                    if (attempts.Count < 3)
-                    {
-                        throw new InvalidOperationException("transient");
-                    }
+                    throw new InvalidOperationException("not yet");
                 }
 
                 completed.TrySetResult();
@@ -37,111 +35,39 @@ public sealed class RabbitMqRetryTests(RabbitMqFixture fixture)
             new SubscriptionOptions { ConsumerGroup = $"workers-{Guid.NewGuid():N}" });
 
         await transport.SendAsync(
-            "orders.retry",
+            "orders.requeued",
             new TransportEnvelope(new MessageHeaders(), "retry"u8.ToArray()));
         await completed.Task.WaitAsync(Timeout);
 
-        Assert.Equal(["1", "2", "3"], attempts);
-    }
-
-    [SkippableFact]
-    public async Task Permanent_failure_is_sent_to_dead_letter_queue()
-    {
-        fixture.RequireRabbitMq();
-        var options = fixture.CreateOptions() with
-        {
-            ShouldRetryHandlerException = static _ => false
-        };
-        await using var probe = await DeadLetterProbe.CreateAsync(options);
-        await using var transport = new RabbitMqMessagingProtocol(options);
-        var calls = 0;
-
-        await using var subscription = await transport.SubscribeAsync(
-            "orders.permanent",
-            (_, _) =>
-            {
-                if (Interlocked.Increment(ref calls) == 1)
-                {
-                    throw new ArgumentException("sensitive handler details");
-                }
-
-                return ValueTask.CompletedTask;
-            },
-            new SubscriptionOptions { ConsumerGroup = $"workers-{Guid.NewGuid():N}" });
-
-        await transport.SendAsync(
-            "orders.permanent",
-            new TransportEnvelope(new MessageHeaders(), "failed"u8.ToArray()));
-        var deadLetter = await probe.GetAsync();
-
-        Assert.Equal(1, Volatile.Read(ref calls));
-        Assert.Equal("orders.permanent", deadLetter.Headers[HeaderNames.DeadLetterSource]);
-        Assert.Equal(nameof(ArgumentException), deadLetter.Headers[HeaderNames.DeadLetterErrorType]);
-        Assert.Equal("handler_failed", deadLetter.Headers[HeaderNames.DeadLetterError]);
-        Assert.Equal("1", deadLetter.Headers[RabbitMqEnvelopeMapper.DeliveryAttemptHeader]);
-    }
-
-    [SkippableFact]
-    public async Task Exhausted_transient_failure_is_sent_to_dead_letter_queue()
-    {
-        fixture.RequireRabbitMq();
-        var options = fixture.CreateOptions() with { MaxDeliveryAttempts = 3 };
-        await using var probe = await DeadLetterProbe.CreateAsync(options);
-        await using var transport = new RabbitMqMessagingProtocol(options);
-        var calls = 0;
-
-        await using var subscription = await transport.SubscribeAsync(
-            "orders.exhausted",
-            (_, _) =>
-            {
-                if (Interlocked.Increment(ref calls) <= 3)
-                {
-                    throw new InvalidOperationException("transient");
-                }
-
-                return ValueTask.CompletedTask;
-            },
-            new SubscriptionOptions { ConsumerGroup = $"workers-{Guid.NewGuid():N}" });
-
-        await transport.SendAsync(
-            "orders.exhausted",
-            new TransportEnvelope(new MessageHeaders(), "failed"u8.ToArray()));
-        var deadLetter = await probe.GetAsync();
-
         Assert.Equal(3, Volatile.Read(ref calls));
-        Assert.Equal("3", deadLetter.Headers[RabbitMqEnvelopeMapper.DeliveryAttemptHeader]);
+        Assert.Null(await probe.TryGetAsync(TimeSpan.FromMilliseconds(500)));
     }
 
     [SkippableFact]
-    public async Task Classifier_failure_is_sanitized_and_sent_to_dead_letter_queue()
+    public async Task Classifier_failure_dead_letters_the_message_without_leaking_details()
     {
         fixture.RequireRabbitMq();
-        var options = fixture.CreateOptions() with
-        {
-            ShouldRetryHandlerException = static _ =>
-                throw new ApplicationException("classifier secret")
-        };
+        var options = fixture.CreateOptions();
         await using var probe = await DeadLetterProbe.CreateAsync(options);
-        await using var transport = new RabbitMqMessagingProtocol(options);
-        var calls = 0;
-        await using var subscription = await transport.SubscribeAsync(
-            "orders.classifier",
-            (_, _) =>
-            {
-                Interlocked.Increment(ref calls);
-                throw new InvalidOperationException("handler secret");
-            },
-            new SubscriptionOptions { ConsumerGroup = $"workers-{Guid.NewGuid():N}" });
+        await using var host = await BusHost.StartAsync(
+            new RabbitMqMessagingProtocol(options),
+            link => link.AddEventHandler<BusEvent, BusEventHandler>(e => e
+                .UseTransport("bus")
+                .ConsumerGroup("classifier")
+                .WithDelivery(new DeliveryPolicy
+                {
+                    ShouldRetry = static _ => throw new ApplicationException("classifier secret")
+                })));
+        host.Probe.OnEvent = _ => throw new InvalidOperationException("handler secret");
 
-        await transport.SendAsync(
-            "orders.classifier",
-            new TransportEnvelope(new MessageHeaders(), ReadOnlyMemory<byte>.Empty));
-        var deadLetter = await probe.GetAsync();
+        await host.Get<IEventPublisher<BusEvent>>().PublishAsync(new BusEvent { Id = "classifier" });
+        var deadLetter = await probe.TryGetAsync(Timeout);
 
-        Assert.Equal(1, Volatile.Read(ref calls));
-        Assert.Equal(nameof(ApplicationException), deadLetter.Headers[HeaderNames.DeadLetterErrorType]);
+        Assert.NotNull(deadLetter);
+        Assert.Equal(1, host.Probe.AttemptsFor("classifier"));
+        Assert.Equal(nameof(InvalidOperationException), deadLetter.Headers[HeaderNames.DeadLetterErrorType]);
         Assert.Equal("handler_failed", deadLetter.Headers[HeaderNames.DeadLetterError]);
-        Assert.DoesNotContain("secret", deadLetter.Headers.Values);
+        Assert.DoesNotContain(deadLetter.Headers.Values, value => value.Contains("secret"));
     }
 
     private sealed class DeadLetterProbe(IConnection connection, IChannel channel, string queueName)
@@ -159,21 +85,21 @@ public sealed class RabbitMqRetryTests(RabbitMqFixture fixture)
             return new DeadLetterProbe(connection, channel, entityName);
         }
 
-        public async ValueTask<TransportEnvelope> GetAsync()
+        public async ValueTask<TransportEnvelope?> TryGetAsync(TimeSpan timeout)
         {
-            using var timeout = new CancellationTokenSource(Timeout);
-            while (!timeout.IsCancellationRequested)
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            while (started.Elapsed < timeout)
             {
-                var result = await channel.BasicGetAsync(queueName, autoAck: true, timeout.Token);
+                var result = await channel.BasicGetAsync(queueName, autoAck: true);
                 if (result is not null)
                 {
                     return RabbitMqEnvelopeMapper.FromDelivery(result.BasicProperties, result.Body);
                 }
 
-                await Task.Delay(50, timeout.Token);
+                await Task.Delay(50);
             }
 
-            throw new TimeoutException("No RabbitMQ dead-letter message was received.");
+            return null;
         }
 
         public async ValueTask DisposeAsync()

@@ -52,6 +52,8 @@ public static class AnyProtocolDiagnostics
     /// The dead letters name value.
     /// </summary>
     public const string DeadLettersName = "anyprotocol.messaging.dead_letters";
+    /// <summary>The count of one-way messages dropped without reaching a dead-letter channel.</summary>
+    public const string DiscardedMessagesName = "anyprotocol.messaging.discarded";
     /// <summary>
     /// The active admitted work name value.
     /// </summary>
@@ -101,6 +103,8 @@ public static class AnyProtocolDiagnostics
         Meter.CreateCounter<long>(RetriesName, "{retry}");
     private static readonly Counter<long> DeadLetters =
         Meter.CreateCounter<long>(DeadLettersName, "{message}");
+    private static readonly Counter<long> Discarded =
+        Meter.CreateCounter<long>(DiscardedMessagesName, "{message}");
     private static readonly UpDownCounter<long> ActiveWork =
         Meter.CreateUpDownCounter<long>(ActiveWorkName, "{work}");
     private static readonly Counter<long> ForcedShutdownCancellations =
@@ -222,6 +226,12 @@ public static class AnyProtocolDiagnostics
                 context,
                 DiagnosticContext.GetTransportName(context),
                 GetOperation(context)));
+
+    internal static void RecordRetry(string contract, string? method, string transportName)
+        => Retries.Add(1, DiagnosticTags.Create(contract, method, transportName, "event"));
+
+    internal static void RecordDiscarded(string contract, string? method, string transportName)
+        => Discarded.Add(1, DiagnosticTags.Create(contract, method, transportName, "event", "fault"));
 
     internal static void RecordDeadLetter(
         IMessageHeaders headers,

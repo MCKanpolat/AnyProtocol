@@ -136,7 +136,8 @@ public sealed class LinkBuilder
                 options.Protocols.ToArray())
             {
                 ConfigurationKey = configurationKey,
-                RequiredOrdering = options.RequiredOrdering
+                RequiredOrdering = options.RequiredOrdering,
+                Delivery = options.Delivery
             });
         return this;
     }
@@ -221,7 +222,8 @@ public sealed class LinkBuilder
                 options.Channel,
                 options.ConsumerGroupName)
             {
-                RequiredOrdering = options.RequiredOrdering
+                RequiredOrdering = options.RequiredOrdering,
+                Delivery = options.Delivery
             });
         return this;
     }
@@ -374,6 +376,19 @@ public sealed class ServerOptionsBuilder
 
     internal TransportOrdering RequiredOrdering { get; private set; }
 
+    internal DeliveryPolicy Delivery { get; private set; } = new();
+
+    /// <summary>Sets what happens when the handler of a one-way method fails.</summary>
+    /// <param name="policy">The retry and dead-letter policy.</param>
+    /// <returns>This builder.</returns>
+    public ServerOptionsBuilder WithDelivery(DeliveryPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        policy.Validate();
+        Delivery = policy;
+        return this;
+    }
+
     /// <summary>
     /// Performs the use transport operation.
     /// </summary>
@@ -431,6 +446,19 @@ public sealed class EventOptionsBuilder(string defaultChannel)
     internal string? ConsumerGroupName { get; private set; }
 
     internal TransportOrdering RequiredOrdering { get; private set; }
+
+    internal DeliveryPolicy Delivery { get; private set; } = new();
+
+    /// <summary>Sets what happens when the event handler fails.</summary>
+    /// <param name="policy">The retry and dead-letter policy.</param>
+    /// <returns>This builder.</returns>
+    public EventOptionsBuilder WithDelivery(DeliveryPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        policy.Validate();
+        Delivery = policy;
+        return this;
+    }
 
     /// <summary>
     /// Performs the use transport operation.

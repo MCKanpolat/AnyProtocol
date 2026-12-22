@@ -28,7 +28,8 @@ internal sealed class InboundMessageRouter
         InboundRpcSubscriptionPlan subscription,
         TransportEnvelope envelope,
         CancellationToken callbackCancellation,
-        CancellationToken runCancellation)
+        CancellationToken runCancellation,
+        CancellationToken draining)
     {
         var admissionLease = _admission.TryEnter();
         if (admissionLease is null)
@@ -74,11 +75,12 @@ internal sealed class InboundMessageRouter
                 return;
             }
 
-            await _dispatcher.DispatchAsync(
+            await _dispatcher.DeliverAsync(
                     route.Registration,
                     route.Method,
                     envelope,
                     subscription.Transport,
+                    draining,
                     dispatchCancellation,
                     route.Protocol)
                 .ConfigureAwait(false);
@@ -89,7 +91,8 @@ internal sealed class InboundMessageRouter
         InboundEventSubscriptionPlan subscription,
         TransportEnvelope envelope,
         CancellationToken callbackCancellation,
-        CancellationToken runCancellation)
+        CancellationToken runCancellation,
+        CancellationToken draining)
     {
         var admissionLease = _admission.TryEnter();
         if (admissionLease is null)
@@ -108,7 +111,8 @@ internal sealed class InboundMessageRouter
             subscription,
             envelope,
             callbackCancellation,
-            runCancellation);
+            runCancellation,
+            draining);
     }
 
     private async ValueTask RouteStreamAsync(
@@ -174,7 +178,8 @@ internal sealed class InboundMessageRouter
         InboundEventSubscriptionPlan subscription,
         TransportEnvelope envelope,
         CancellationToken callbackCancellation,
-        CancellationToken runCancellation)
+        CancellationToken runCancellation,
+        CancellationToken draining)
     {
         using (admissionLease)
         using (var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
@@ -197,10 +202,11 @@ internal sealed class InboundMessageRouter
                 return;
             }
 
-            await _dispatcher.DispatchEventAsync(
+            await _dispatcher.DeliverEventAsync(
                     registration,
                     envelope,
                     subscription.Transport,
+                    draining,
                     linkedCancellation.Token)
                 .ConfigureAwait(false);
         }

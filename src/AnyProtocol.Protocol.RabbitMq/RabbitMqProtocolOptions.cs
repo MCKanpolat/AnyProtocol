@@ -1,3 +1,5 @@
+using AnyProtocol.Protocol.Abstraction;
+
 namespace AnyProtocol.Protocol.RabbitMq;
 
 /// <summary>
@@ -36,19 +38,6 @@ public sealed record RabbitMqProtocolOptions
     public ushort PrefetchCount { get; init; } = 32;
 
     /// <summary>
-    /// Gets or initializes the max delivery attempts.
-    /// </summary>
-    /// <value>The max delivery attempts.</value>
-    public int MaxDeliveryAttempts { get; init; } = 5;
-
-    /// <summary>
-    /// Gets or initializes the should retry handler exception.
-    /// </summary>
-    /// <value>The should retry handler exception.</value>
-    public Func<Exception, bool> ShouldRetryHandlerException { get; init; } =
-        static exception => exception is not OperationCanceledException;
-
-    /// <summary>
     /// Gets or initializes a value indicating whether enable dead letter applies.
     /// </summary>
     /// <value>true when enable dead letter applies; otherwise, false.</value>
@@ -59,6 +48,10 @@ public sealed record RabbitMqProtocolOptions
     /// </summary>
     /// <value>The dead letter suffix.</value>
     public string DeadLetterSuffix { get; init; } = ".dead-letter";
+
+    /// <summary>Gets the factory that decides what a dead-letter record retains.</summary>
+    public IDeadLetterEnvelopeFactory DeadLetterEnvelopeFactory { get; init; } =
+        new DeadLetterEnvelopeFactory();
 
     /// <summary>
     /// Gets or initializes the confirm timeout.

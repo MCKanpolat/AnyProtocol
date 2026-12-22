@@ -76,8 +76,7 @@ Never send `cl-auth-token` over plaintext or an untrusted broker/network. AnyPro
 - `LoggingFilter` omits payloads and credentials by default.
 - `AnyProtocolLogRedactor` can redact common token/password/key names and connection-string credentials, but it is not automatically applied to all application or third-party logs.
 - `AnyProtocolLogRedactor.Payload(true, payload)` returns Base64 payload data. Enabling it is an explicit application decision and may expose personal or secret data.
-- Kafka dead-letter headers include source and error type/message; ensure handler exception messages do not contain secrets and protect dead-letter topics.
-- RabbitMQ dead letters preserve the original body and application headers while sanitizing framework error fields; restrict DLQ read and purge permissions.
+- Kafka and RabbitMQ dead letters preserve the message body by default and carry only allowlisted headers and generic error fields; restrict dead-letter read and purge permissions, or configure `DeadLetterEnvelopeFactory` to omit or fingerprint the body.
 
 ## Threat-oriented deployment checklist
 

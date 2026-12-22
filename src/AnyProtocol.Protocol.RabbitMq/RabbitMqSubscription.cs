@@ -12,14 +12,22 @@ internal sealed class RabbitMqSubscription : ITransportSubscription
     private readonly RabbitMqMessagingProtocol _owner;
     private readonly string _sourceChannel;
     private readonly Func<TransportEnvelope, CancellationToken, ValueTask> _handler;
+    private static readonly TimeSpan FirstRedeliveryDelay = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan MaxRedeliveryDelay = TimeSpan.FromSeconds(5);
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly CancellationTokenSource _quiescing = new();
     private readonly SemaphoreSlim _acknowledgementGate = new(1, 1);
     private readonly List<string> _consumerTags = [];
     private readonly object _acceptingGate = new();
     private bool _accepting = true;
     private int _disposed;
+    private int _consecutiveFailures;
+    private volatile bool _faulted;
 
     internal event Action? Disposed;
+
+    /// <summary>Whether consumption stopped although nobody asked it to.</summary>
+    internal bool IsFaulted => _faulted;
 
     private RabbitMqSubscription(
         RabbitMqMessagingProtocol owner,
@@ -104,6 +112,7 @@ internal sealed class RabbitMqSubscription : ITransportSubscription
             {
                 var consumer = new AsyncEventingBasicConsumer(channel);
                 consumer.ReceivedAsync += subscription.OnReceivedAsync;
+                consumer.UnregisteredAsync += subscription.OnUnregisteredAsync;
                 var consumerTag = await channel.BasicConsumeAsync(
                     declaration.QueueName,
                     autoAck: false,
@@ -133,6 +142,7 @@ internal sealed class RabbitMqSubscription : ITransportSubscription
             _accepting = false;
         }
 
+        await _quiescing.CancelAsync();
         await _lifetime.CancelAsync();
         if (_channel.IsOpen)
         {
@@ -148,7 +158,6 @@ internal sealed class RabbitMqSubscription : ITransportSubscription
         }
 
         await _channel.DisposeAsync();
-        _acknowledgementGate.Dispose();
         _lifetime.Dispose();
         Disposed?.Invoke();
     }
@@ -166,6 +175,8 @@ internal sealed class RabbitMqSubscription : ITransportSubscription
             _accepting = false;
         }
 
+        // A delivery waiting to be returned to the queue must not hold up the drain.
+        await _quiescing.CancelAsync();
         foreach (var consumerTag in _consumerTags)
         {
             if (_channel.IsOpen)
@@ -184,11 +195,11 @@ internal sealed class RabbitMqSubscription : ITransportSubscription
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
             _lifetime.Token,
             delivery.CancellationToken);
-        var envelope = RabbitMqEnvelopeMapper.FromDelivery(
-            delivery.BasicProperties,
-            delivery.Body);
         try
         {
+            var envelope = RabbitMqEnvelopeMapper.FromDelivery(
+                delivery.BasicProperties,
+                delivery.Body);
             ValueTask handling;
             lock (_acceptingGate)
             {
@@ -204,88 +215,106 @@ internal sealed class RabbitMqSubscription : ITransportSubscription
             }
 
             await handling;
-            await AcknowledgeAsync(delivery.DeliveryTag, cancellation.Token);
         }
         catch (MessageAdmissionRejectedException)
         {
             await NegativeAcknowledgeIfOpenAsync(delivery.DeliveryTag);
+            return;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             await NegativeAcknowledgeIfOpenAsync(delivery.DeliveryTag);
+            return;
+        }
+        catch (DeadLetterUnavailableException exception)
+        {
+            await FaultAsync(exception);
+            await NegativeAcknowledgeIfOpenAsync(delivery.DeliveryTag);
+            return;
         }
         catch (Exception exception)
         {
             _owner.Logger.LogEvent(
                 AnyProtocolLogEvents.UnhandledMessageError,
                 LogSeverity.Error,
-                "RabbitMQ delivery from channel '{0}' was not processed.",
+                "RabbitMQ delivery from channel '{0}' was not processed; it returns to the queue.",
                 exception,
                 _sourceChannel);
-            await HandleFailureAsync(delivery.DeliveryTag, envelope, exception, cancellation.Token);
+            await DelayRedeliveryAsync();
+            await NegativeAcknowledgeIfOpenAsync(delivery.DeliveryTag);
+            return;
+        }
+
+        Interlocked.Exchange(ref _consecutiveFailures, 0);
+        try
+        {
+            await AcknowledgeAsync(delivery.DeliveryTag, cancellation.Token);
+        }
+        catch (Exception exception)
+        {
+            _owner.Logger.LogEvent(
+                AnyProtocolLogEvents.AcknowledgementRejected,
+                LogSeverity.Warning,
+                "RabbitMQ did not take the acknowledgement of a processed delivery from channel '{0}'; " +
+                "it will be delivered again.",
+                exception,
+                _sourceChannel);
         }
     }
 
-    private async ValueTask HandleFailureAsync(
-        ulong deliveryTag,
-        TransportEnvelope envelope,
-        Exception exception,
-        CancellationToken cancellationToken)
+    // The transport never retries or dead-letters on its own; an immediate requeue would only spin.
+    private async ValueTask DelayRedeliveryAsync()
     {
-        try
-        {
-            var attempt = _owner.GetDeliveryAttempt(envelope);
-            var failure = exception;
-            bool shouldRetry;
-            try
-            {
-                shouldRetry = _owner.ShouldRetry(exception);
-            }
-            catch (Exception classifierException)
-            {
-                shouldRetry = false;
-                failure = classifierException;
-            }
+        var failures = Interlocked.Increment(ref _consecutiveFailures);
+        var delay = TimeSpan.FromMilliseconds(Math.Min(
+            FirstRedeliveryDelay.TotalMilliseconds * Math.Pow(2, Math.Min(failures - 1, 16)),
+            MaxRedeliveryDelay.TotalMilliseconds));
+        await Task.Delay(delay, _quiescing.Token)
+            .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+    }
 
-            if (shouldRetry && attempt < _owner.MaxDeliveryAttempts)
-            {
-                await _owner.RepublishAsync(
-                    _sourceChannel,
-                    envelope,
-                    attempt + 1,
-                    cancellationToken);
-                await AcknowledgeAsync(deliveryTag, cancellationToken);
-                return;
-            }
-
-            if (_owner.DeadLetterEnabled)
-            {
-                await _owner.SendToDeadLetterAsync(
-                    _sourceChannel,
-                    envelope,
-                    failure,
-                    cancellationToken);
-                await AcknowledgeAsync(deliveryTag, cancellationToken);
-                return;
-            }
-
-            await NegativeAcknowledgeIfOpenAsync(deliveryTag, requeue: false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+    private async ValueTask FaultAsync(Exception exception)
+    {
+        ReportFault(exception, "a message could not be processed or dead-lettered");
+        foreach (var consumerTag in _consumerTags)
         {
-            await NegativeAcknowledgeIfOpenAsync(deliveryTag);
+            if (_channel.IsOpen)
+            {
+                await _channel.BasicCancelAsync(consumerTag, noWait: true, CancellationToken.None);
+            }
         }
-        catch (Exception recoveryException)
+    }
+
+    private Task OnUnregisteredAsync(object sender, ConsumerEventArgs args)
+    {
+        lock (_acceptingGate)
         {
-            _owner.Logger.LogEvent(
-                AnyProtocolLogEvents.UnhandledMessageError,
-                LogSeverity.Error,
-                "RabbitMQ could not retry or dead-letter a failed delivery from channel '{0}'; " +
-                "it is returned to the queue.",
-                recoveryException,
-                _sourceChannel);
-            await NegativeAcknowledgeIfOpenAsync(deliveryTag);
+            if (!_accepting)
+            {
+                return Task.CompletedTask;
+            }
         }
+
+        ReportFault(null, "the broker canceled the consumer");
+        return Task.CompletedTask;
+    }
+
+    private void ReportFault(Exception? exception, string reason)
+    {
+        if (_faulted)
+        {
+            return;
+        }
+
+        _faulted = true;
+        AnyProtocolDiagnostics.RecordTransportFailure("rabbitmq", "subscription_faulted");
+        _owner.Logger.LogEvent(
+            AnyProtocolLogEvents.SubscriptionFaulted,
+            LogSeverity.Error,
+            "RabbitMQ subscription on channel '{0}' stopped: {1}.",
+            exception,
+            _sourceChannel,
+            reason);
     }
 
     private async ValueTask AcknowledgeAsync(

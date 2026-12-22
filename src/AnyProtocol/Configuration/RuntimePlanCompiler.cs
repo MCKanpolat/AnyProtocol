@@ -104,7 +104,8 @@ internal sealed class RuntimePlanCompiler(ContractDescriptorFactory descriptorFa
             registration.Protocols.ToImmutableArray())
         {
             ConfigurationKey = registration.ConfigurationKey,
-            RequiredOrdering = registration.RequiredOrdering
+            RequiredOrdering = registration.RequiredOrdering,
+            Delivery = registration.Delivery
         };
 
     private static EventRegistration Snapshot(EventRegistration registration)
@@ -115,7 +116,8 @@ internal sealed class RuntimePlanCompiler(ContractDescriptorFactory descriptorFa
             registration.Channel,
             registration.ConsumerGroup)
         {
-            RequiredOrdering = registration.RequiredOrdering
+            RequiredOrdering = registration.RequiredOrdering,
+            Delivery = registration.Delivery
         };
 
     private static void RejectDuplicateClientContracts(IEnumerable<ClientRegistration> registrations)

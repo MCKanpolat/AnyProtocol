@@ -8,7 +8,7 @@ namespace AnyProtocol.Tests;
 public sealed class DeadLetterEnvelopeFactoryTests
 {
     [Fact]
-    public void Default_policy_removes_credentials_and_non_replay_headers_without_mutating_source()
+    public void Default_policy_keeps_the_body_and_removes_credentials_and_non_replay_headers()
     {
         var source = new MessageHeaders
         {
@@ -32,9 +32,35 @@ public sealed class DeadLetterEnvelopeFactoryTests
         Assert.False(deadLetter.Headers.ContainsKey("application-note"));
         Assert.Equal("handler_failed", deadLetter.Headers[HeaderNames.DeadLetterError]);
         Assert.Equal(nameof(InvalidOperationException), deadLetter.Headers[HeaderNames.DeadLetterErrorType]);
-        Assert.Empty(deadLetter.Body.ToArray());
+        Assert.Equal(new byte[] { 1, 2, 3 }, deadLetter.Body.ToArray());
         Assert.Equal("Bearer canary", source["authorization"]);
         Assert.Equal("private", source["application-note"]);
+    }
+
+    [Fact]
+    public void Extended_allowlist_carries_application_headers_but_never_credentials()
+    {
+        var source = new MessageHeaders
+        {
+            [HeaderNames.PayloadKey] = "payload-1",
+            [HeaderNames.DeadLetterAttempts] = "5",
+            ["x-tenant"] = "tenant-1",
+            ["x-api-key"] = "canary"
+        };
+
+        var deadLetter = new DeadLetterEnvelopeFactory(
+                allowedHeaders:
+                [
+                    .. DeadLetterEnvelopeFactory.DefaultAllowedHeaders,
+                    "x-tenant",
+                    "x-api-key"
+                ])
+            .Create("orders", new TransportEnvelope(source, new byte[] { 1 }), new IOException());
+
+        Assert.Equal("tenant-1", deadLetter.Headers["x-tenant"]);
+        Assert.Equal("payload-1", deadLetter.Headers[HeaderNames.PayloadKey]);
+        Assert.Equal("5", deadLetter.Headers[HeaderNames.DeadLetterAttempts]);
+        Assert.False(deadLetter.Headers.ContainsKey("x-api-key"));
     }
 
     [Fact]

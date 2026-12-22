@@ -7,6 +7,7 @@ internal static class KafkaProtocolOptionsValidator
     public static KafkaProtocolOptions Validate(KafkaProtocolOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(options.DeadLetterEnvelopeFactory);
         ArgumentException.ThrowIfNullOrWhiteSpace(options.BootstrapServers);
         ArgumentException.ThrowIfNullOrWhiteSpace(options.ClientId);
         if (options.TopicPartitions <= 0)

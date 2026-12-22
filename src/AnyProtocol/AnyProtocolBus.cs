@@ -155,6 +155,7 @@ public sealed class AnyProtocolBus : IAnyProtocolBus, IAsyncDisposable
             {
                 Volatile.Write(ref _state, (int)AnyProtocolBusState.Draining);
                 _admission.BeginDrain();
+                _subscriptionHost.BeginDrain();
                 stopAcceptingException = await _subscriptionHost.StopAcceptingAsync()
                     .ConfigureAwait(false);
                 var drained = false;
