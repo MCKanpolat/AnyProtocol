@@ -37,9 +37,12 @@ Use broker addresses reachable from the workload network, not container-local `l
 | `TopicReplicationFactor` | `1` |
 | `ReplyTopicRetention` | 5 minutes |
 | `EnableDeadLetter` | `true` |
+| `DeadLetterEnvelopeFactory` | `DeadLetterEnvelopeFactory` (keeps the body) |
 | `ProducerFlushTimeout` | 10 seconds |
 
 Producer idempotence and `Acks.All` are enabled by default. Consumer auto-commit and auto-offset-store are disabled; offsets are stored after successful handling.
+
+A handler that throws leaves the offset uncommitted: the consumer seeks back to it and reads it again after a backoff (100 ms, doubling to 5 s). Messages received through the bus follow the [delivery policy](CONFIGURATION.md#delivery-policy-of-one-way-messages), which retries in place and writes a failed message to `{topic}.dead-letter` before committing. A consumer that cannot go on logs `SubscriptionFaulted` and makes readiness `NotReady`.
 
 ## Semantics
 

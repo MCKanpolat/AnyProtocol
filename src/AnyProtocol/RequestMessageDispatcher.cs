@@ -3,6 +3,7 @@ using AnyProtocol.Configuration;
 using AnyProtocol.DependencyInjection.Abstraction;
 using AnyProtocol.Protocol.Abstraction;
 using AnyProtocol.Serializer.Abstraction;
+using AnyProtocol.Serializer.Abstraction.Exceptions;
 
 namespace AnyProtocol;
 
@@ -55,33 +56,10 @@ internal sealed class RequestMessageDispatcher
         ArgumentNullException.ThrowIfNull(envelope);
         ArgumentNullException.ThrowIfNull(transport);
 
-        var protocolName = protocol?.Value ?? registration.TransportName;
         try
         {
-            await using var scope = _resolverFactory.CreateAsyncScope();
-            object request = method.RequestType == typeof(EmptyRequest)
-                ? EmptyRequest.Instance
-                : await _serializer.DeserializeAsync(method.RequestType, envelope.Body, cancellationToken)
-                      .ConfigureAwait(false) ??
-                  throw new InvalidOperationException(
-                      $"Request body for '{method.ContractName}.{method.MethodName}' was null.");
-            var context = new MessageContext(
-                envelope.Headers,
-                envelope.Body,
-                method.Channel,
-                envelope.Headers.Get(HeaderNames.MessageType, MessageType.Request),
-                MessageDirection.Inbound,
-                cancellationToken)
-            {
-                Message = request,
-                Method = method,
-                Invocation = new MessageInvocation(
-                    cancellationToken,
-                    scope.Resolver,
-                    new DispatchState(registration, null, transport))
-            };
-            context.Items[DiagnosticContext.TransportNameKey] = protocolName;
-            await _pipeline(context).ConfigureAwait(false);
+            await HandleAsync(registration, method, envelope, transport, cancellationToken, protocol)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -89,25 +67,44 @@ internal sealed class RequestMessageDispatcher
         }
         catch (Exception exception)
         {
-            if (envelope.Headers.Get(HeaderNames.MessageType, MessageType.Request) == MessageType.Event &&
-                await _faultMessageSender.TrySendToDeadLetterAsync(
-                        envelope,
-                        method,
-                        transport,
-                        method.Channel,
-                        method.ContractName,
-                        method.MethodName,
-                        protocolName,
-                        exception,
-                        cancellationToken)
-                    .ConfigureAwait(false))
-            {
-                return;
-            }
-
             await _faultMessageSender.SendAsync(envelope, method, transport, exception, cancellationToken)
                 .ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Runs the pipeline and the handler once; failures reach the caller.</summary>
+    public async ValueTask HandleAsync(
+        ServerRegistration registration,
+        ContractMethodDescriptor method,
+        TransportEnvelope envelope,
+        IMessagingProtocol transport,
+        CancellationToken cancellationToken,
+        ProtocolKey? protocol)
+    {
+        await using var scope = _resolverFactory.CreateAsyncScope();
+        object request = method.RequestType == typeof(EmptyRequest)
+            ? EmptyRequest.Instance
+            : await _serializer.DeserializeAsync(method.RequestType, envelope.Body, cancellationToken)
+                  .ConfigureAwait(false) ??
+              throw new SerializationFailedException(
+                  $"Request body for '{method.ContractName}.{method.MethodName}' was null.");
+        var context = new MessageContext(
+            envelope.Headers,
+            envelope.Body,
+            method.Channel,
+            envelope.Headers.Get(HeaderNames.MessageType, MessageType.Request),
+            MessageDirection.Inbound,
+            cancellationToken)
+        {
+            Message = request,
+            Method = method,
+            Invocation = new MessageInvocation(
+                cancellationToken,
+                scope.Resolver,
+                new DispatchState(registration, null, transport))
+        };
+        context.Items[DiagnosticContext.TransportNameKey] = protocol?.Value ?? registration.TransportName;
+        await _pipeline(context).ConfigureAwait(false);
     }
 
     public async ValueTask<DispatchInvocationResult> InvokeAsync(

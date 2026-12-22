@@ -67,11 +67,13 @@ public sealed class DefaultMessageHeaderSanitizer : IMessageHeaderSanitizer
 }
 
 /// <summary>
-/// Produces dead-letter envelopes with an explicit metadata allowlist and secure body defaults.
+/// Produces dead-letter envelopes with an explicit metadata allowlist. The body is preserved by
+/// default, so that a dead-lettered message can be replayed.
 /// </summary>
 public sealed class DeadLetterEnvelopeFactory : IDeadLetterEnvelopeFactory
 {
-    private static readonly HashSet<string> AllowedHeaders = new(StringComparer.OrdinalIgnoreCase)
+    /// <summary>Gets the headers copied to a dead-letter record unless a factory overrides them.</summary>
+    public static IReadOnlyCollection<string> DefaultAllowedHeaders { get; } = Array.AsReadOnly(new[]
     {
         HeaderNames.MessageId,
         HeaderNames.CorrelationId,
@@ -85,21 +87,35 @@ public sealed class DeadLetterEnvelopeFactory : IDeadLetterEnvelopeFactory
         HeaderNames.PartitionKey,
         HeaderNames.PayloadMode,
         HeaderNames.PayloadStore,
+        HeaderNames.PayloadKey,
         HeaderNames.PayloadLength,
         HeaderNames.PayloadSha256,
-        HeaderNames.PayloadExpiresAt
-    };
+        HeaderNames.PayloadExpiresAt,
+        HeaderNames.DeadLetterAttempts
+    });
 
+    private readonly HashSet<string> _allowedHeaders;
     private readonly IMessageHeaderSanitizer _headerSanitizer;
     private readonly DeadLetterBodyPolicy _bodyPolicy;
     private readonly byte[]? _fingerprintKey;
 
-    /// <summary>Initializes a factory with secure omission as the default body policy.</summary>
+    /// <summary>Initializes a factory.</summary>
+    /// <param name="headerSanitizer">Removes sensitive headers even when they are allowed.</param>
+    /// <param name="bodyPolicy">How the body is retained.</param>
+    /// <param name="fingerprintKey">The HMAC key of <see cref="DeadLetterBodyPolicy.FingerprintOnly"/>.</param>
+    /// <param name="allowedHeaders">
+    /// The headers to copy, replacing <see cref="DefaultAllowedHeaders"/>. Extend the defaults to carry
+    /// application headers.
+    /// </param>
     public DeadLetterEnvelopeFactory(
         IMessageHeaderSanitizer? headerSanitizer = null,
-        DeadLetterBodyPolicy bodyPolicy = DeadLetterBodyPolicy.Omit,
-        ReadOnlySpan<byte> fingerprintKey = default)
+        DeadLetterBodyPolicy bodyPolicy = DeadLetterBodyPolicy.Preserve,
+        ReadOnlySpan<byte> fingerprintKey = default,
+        IEnumerable<string>? allowedHeaders = null)
     {
+        _allowedHeaders = new HashSet<string>(
+            allowedHeaders ?? DefaultAllowedHeaders,
+            StringComparer.OrdinalIgnoreCase);
         if (bodyPolicy == DeadLetterBodyPolicy.FingerprintOnly && fingerprintKey.IsEmpty)
         {
             throw new ArgumentException("Fingerprint-only retention requires a non-empty HMAC key.", nameof(fingerprintKey));
@@ -120,7 +136,7 @@ public sealed class DeadLetterEnvelopeFactory : IDeadLetterEnvelopeFactory
         var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var header in envelope.Headers)
         {
-            if (AllowedHeaders.Contains(header.Key) && !_headerSanitizer.IsSensitive(header.Key))
+            if (_allowedHeaders.Contains(header.Key) && !_headerSanitizer.IsSensitive(header.Key))
             {
                 headers[header.Key] = header.Value;
             }

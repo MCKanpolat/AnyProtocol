@@ -57,39 +57,32 @@ public sealed class KafkaProtocolTests(KafkaFixture fixture)
     }
 
     [SkippableFact]
-    public async Task Failed_handler_publishes_original_message_to_dead_letter_topic()
+    public async Task Failed_delivery_is_not_committed_and_is_read_again()
     {
         fixture.RequireKafka();
-        var prefix = $"dead-{Guid.NewGuid():N}";
-        await using var transport = fixture.CreateTransport(prefix);
-        var deadLetter = new TaskCompletionSource<TransportEnvelope>(
-            TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var deadLetterSubscription = await transport.SubscribeAsync(
-            "events.failed.dead-letter",
+        await using var transport = fixture.CreateTransport($"reread-{Guid.NewGuid():N}");
+        var bodies = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var subscription = await transport.SubscribeAsync(
+            "events.failed",
             (envelope, _) =>
             {
-                deadLetter.TrySetResult(envelope);
+                bodies.Enqueue(Encoding.UTF8.GetString(envelope.Body.Span));
+                if (bodies.Count < 3)
+                {
+                    throw new InvalidOperationException("not yet");
+                }
+
+                completed.TrySetResult();
                 return ValueTask.CompletedTask;
             });
-        await using var sourceSubscription = await transport.SubscribeAsync(
+
+        await transport.SendAsync(
             "events.failed",
-            (_, _) => ValueTask.FromException(new InvalidOperationException("handler failed")));
-        var original = new TransportEnvelope(
-            new MessageHeaders { ["x-test"] = "preserved" },
-            Encoding.UTF8.GetBytes("payload"));
+            new TransportEnvelope(new MessageHeaders(), Encoding.UTF8.GetBytes("payload")));
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(20));
 
-        await transport.SendAsync("events.failed", original);
-        var received = await deadLetter.Task.WaitAsync(TimeSpan.FromSeconds(20));
-
-        Assert.False(received.Headers.ContainsKey("x-test"));
-        Assert.Equal(
-            "handler_failed",
-            received.Headers[HeaderNames.DeadLetterError]);
-        Assert.EndsWith(
-            ".events.failed",
-            received.Headers[HeaderNames.DeadLetterSource],
-            StringComparison.Ordinal);
-        Assert.Empty(received.Body.ToArray());
+        Assert.Equal(["payload", "payload", "payload"], bodies);
     }
 
     [SkippableFact]

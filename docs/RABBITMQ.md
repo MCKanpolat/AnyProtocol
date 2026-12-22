@@ -1,6 +1,6 @@
 # RabbitMQ transport
 
-`AnyProtocol.Protocol.RabbitMq` provides durable topic routing, publisher-confirmed sends, fan-out subscriptions, competing consumer groups, manual acknowledgements, bounded confirmed retries, dead-lettering, readiness, automatic connection/topology recovery, and graceful shutdown.
+`AnyProtocol.Protocol.RabbitMq` provides durable topic routing, publisher-confirmed sends, fan-out subscriptions, competing consumer groups, manual acknowledgements, confirmed dead-lettering, readiness, automatic connection/topology recovery, and graceful shutdown.
 
 ## Install and run locally
 
@@ -23,8 +23,7 @@ link.AddRabbitMq(new RabbitMqProtocolOptions
 {
     ConnectionUri = new Uri(uri),
     ExchangeName = "orders",
-    PrefetchCount = 32,
-    MaxDeliveryAttempts = 5
+    PrefetchCount = 32
 });
 ```
 
@@ -44,14 +43,13 @@ AMQP entity names are limited to 255 UTF-8 bytes. Use stable group names for dur
 
 Sends use persistent messages, mandatory routing, and publisher confirmations. `SendAsync` succeeds only after RabbitMQ accepts and routes the publish; unroutable messages and confirm timeouts fail the call.
 
-Consumers use manual acknowledgements. A successful handler is acknowledged after completion. A cancellation is negatively acknowledged and requeued. For other failures:
+Consumers use manual acknowledgements and never retry or dead-letter on their own. A handler that returns is acknowledged. A handler that throws leaves the message unacknowledged: the transport waits (100 ms, doubling to 5 s while failures continue) and returns it to the queue. A cancellation or shutdown returns it at once.
 
-1. `ShouldRetryHandlerException` classifies the exception.
-2. A retryable delivery below `MaxDeliveryAttempts` is republished with an incremented `cl-delivery-attempt` header.
-3. The original delivery is acknowledged only after the retry publish is confirmed. A failed republish requeues the original.
-4. A permanent or exhausted delivery is confirmed to the dead-letter exchange, then the original is acknowledged.
+Messages received through the bus follow the [delivery policy](CONFIGURATION.md#delivery-policy-of-one-way-messages): attempts run inside one delivery, and a permanent or exhausted message is confirmed to the dead-letter exchange before the original is acknowledged. A failed dead-letter publish returns the original to the queue.
 
-Dead-letter metadata includes the source channel, exception type, generic `Handler execution failed.` text, and the delivery attempt. It excludes payload text, stack traces, exception messages, and credentials. Protect the DLQ because the original body and application headers are preserved.
+A subscription that cannot go on (dead-lettering disabled for a failed message, or the broker canceled the consumer) logs `SubscriptionFaulted` and makes readiness `NotReady`.
+
+Dead-letter metadata includes the source channel, exception type, generic `Handler execution failed.` text, and the number of attempts. It excludes stack traces, exception messages, and credentials. The body is preserved, so protect the DLQ.
 
 ## Options
 
@@ -62,10 +60,9 @@ Dead-letter metadata includes the source channel, exception type, generic `Handl
 | `ExchangeName` | `anyprotocol` |
 | `RoutingKeyPrefix` | `null` |
 | `PrefetchCount` | `32` |
-| `MaxDeliveryAttempts` | `5` total deliveries |
-| `ShouldRetryHandlerException` | Retry except `OperationCanceledException` |
 | `EnableDeadLetter` | `true` |
 | `DeadLetterSuffix` | `.dead-letter` |
+| `DeadLetterEnvelopeFactory` | `DeadLetterEnvelopeFactory` (keeps the body) |
 | `ConfirmTimeout` | 10 seconds |
 | `ReadinessTimeout` | 2 seconds |
 | `NetworkRecoveryInterval` | 5 seconds |
@@ -90,7 +87,7 @@ On shutdown, AnyProtocol cancels and disposes subscriptions before closing the p
 - **Unroutable publish:** ensure a queue is bound for the channel before sending, or start the consumer first.
 - **Repeated delivery:** expected under at-least-once semantics; make handlers idempotent and add application deduplication where required.
 - **No parallelism:** increase `SubscriptionOptions.MaxConcurrency`, prefetch, and worker replicas; one queue still delivers each message to one consumer.
-- **Messages in DLQ:** inspect `cl-dead-letter-source`, `cl-dead-letter-error-type`, and `cl-delivery-attempt`; keep body access restricted.
+- **Messages in DLQ:** inspect `cl-dead-letter-source`, `cl-dead-letter-error-type`, and `cl-dead-letter-attempts`; keep body access restricted.
 - **Not ready:** verify URI reachability, TLS trust, virtual-host permissions, exchange policy, and broker health without printing the URI.
 - **Slow confirms:** inspect broker disk alarms, quorum/policy configuration, network latency, and publisher throughput. The current publisher channel intentionally serializes confirmed sends.
 

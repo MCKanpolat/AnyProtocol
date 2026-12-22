@@ -226,6 +226,12 @@ public sealed class KafkaMessagingProtocol :
                 TransportReadinessResult.NotReady("The Kafka transport is disposed."));
         }
 
+        if (_subscriptions.Values.Any(static subscription => subscription.IsFaulted))
+        {
+            return ValueTask.FromResult(
+                TransportReadinessResult.NotReady("A Kafka subscription is faulted."));
+        }
+
         try
         {
             var metadata = _admin.GetMetadata(TimeSpan.FromSeconds(2));
@@ -256,13 +262,13 @@ public sealed class KafkaMessagingProtocol :
         ArgumentNullException.ThrowIfNull(exception);
         if (!_options.EnableDeadLetter)
         {
-            throw new InvalidOperationException(
-                $"Kafka handler for topic '{sourceTopic}' failed and dead-letter publishing is disabled.",
+            throw new DeadLetterUnavailableException(
+                $"A message of Kafka topic '{sourceTopic}' failed and dead-letter publishing is disabled.",
                 exception);
         }
 
         var deadLetterTopic = sourceTopic + _options.DeadLetterSuffix;
-        var deadLetter = new DeadLetterEnvelopeFactory().Create(sourceTopic, envelope, exception);
+        var deadLetter = _options.DeadLetterEnvelopeFactory.Create(sourceTopic, envelope, exception);
         await EnsureTopicAsync(deadLetterTopic, false, cancellationToken).ConfigureAwait(false);
         await ProduceAsync(
                 deadLetterTopic,
@@ -414,6 +420,11 @@ public sealed class KafkaMessagingProtocol :
         private int _pendingAdmissions;
         private TaskCompletionSource? _admissionsDrained;
         private int _disposed;
+        private readonly CancellationTokenSource _quiescing = new();
+        private volatile bool _faulted;
+
+        /// <summary>Whether consumption stopped although nobody asked it to.</summary>
+        public bool IsFaulted => _faulted;
 
         public KafkaSubscription(
             KafkaMessagingProtocol owner,
@@ -461,6 +472,7 @@ public sealed class KafkaMessagingProtocol :
                 return;
             }
 
+            await _quiescing.CancelAsync().ConfigureAwait(false);
             _stopping.Cancel();
             try
             {
@@ -479,6 +491,8 @@ public sealed class KafkaMessagingProtocol :
         public async ValueTask StopAcceptingAsync(CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            // A backoff before rereading a message must not hold up the drain.
+            await _quiescing.CancelAsync().ConfigureAwait(false);
             Task? pendingAdmissions = null;
             lock (_acceptingGate)
             {
@@ -503,18 +517,27 @@ public sealed class KafkaMessagingProtocol :
             {
                 await ConsumeAsync(workerIndex).ConfigureAwait(false);
             }
-            catch (Exception exception) when (!_stopping.IsCancellationRequested ||
-                                              exception is not OperationCanceledException)
+            catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
             {
-                _owner._logger.LogEvent(
-                    AnyProtocolLogEvents.SubscriptionFaulted,
-                    LogSeverity.Error,
-                    "Kafka consumer for topic '{0}' in group '{1}' stopped.",
-                    exception,
-                    _topic,
-                    _group);
-                throw;
             }
+            catch (Exception exception)
+            {
+                ReportFault(exception);
+                _assigned.TrySetException(exception);
+            }
+        }
+
+        private void ReportFault(Exception exception)
+        {
+            _faulted = true;
+            AnyProtocolDiagnostics.RecordTransportFailure("kafka", "subscription_faulted");
+            _owner._logger.LogEvent(
+                AnyProtocolLogEvents.SubscriptionFaulted,
+                LogSeverity.Error,
+                "Kafka consumer for topic '{0}' in group '{1}' stopped.",
+                exception,
+                _topic,
+                _group);
         }
 
         private async Task ConsumeAsync(int workerIndex)
@@ -547,6 +570,7 @@ public sealed class KafkaMessagingProtocol :
 
             using var consumer = builder.Build();
             consumer.Subscribe(_topic);
+            var consecutiveFailures = 0;
             try
             {
                 while (!_stopping.IsCancellationRequested)
@@ -596,37 +620,81 @@ public sealed class KafkaMessagingProtocol :
                     {
                         break;
                     }
+                    catch (DeadLetterUnavailableException exception)
+                    {
+                        ReportFault(exception);
+                        break;
+                    }
                     catch (Exception exception)
                     {
+                        // Not acknowledged: the offset stays uncommitted and the message is read again.
                         _owner._logger.LogEvent(
                             AnyProtocolLogEvents.UnhandledMessageError,
                             LogSeverity.Error,
-                            "Kafka message from topic '{0}' was not processed.",
+                            "Kafka message from topic '{0}' was not processed; it is read again.",
                             exception,
                             result.Topic);
-                        try
+                        Rewind(consumer, result);
+                        if (!await DelayRereadAsync(++consecutiveFailures).ConfigureAwait(false))
                         {
-                            await _owner.SendToDeadLetterTopicAsync(
-                                    result.Topic,
-                                    envelope,
-                                    exception,
-                                    _stopping.Token)
-                                .ConfigureAwait(false);
+                            break;
                         }
-                        catch
-                        {
-                            _stopping.Cancel();
-                            throw;
-                        }
+
+                        continue;
                     }
 
-                    consumer.Commit(result);
+                    consecutiveFailures = 0;
+                    Commit(consumer, result);
                 }
             }
             finally
             {
                 consumer.Close();
             }
+        }
+
+        private void Commit(IConsumer<string, byte[]> consumer, ConsumeResult<string, byte[]> result)
+        {
+            try
+            {
+                consumer.Commit(result);
+            }
+            catch (KafkaException exception) when (!exception.Error.IsFatal)
+            {
+                _owner._logger.LogEvent(
+                    AnyProtocolLogEvents.AcknowledgementRejected,
+                    LogSeverity.Warning,
+                    "Kafka did not take the commit of a processed message from topic '{0}'; " +
+                    "it will be delivered again.",
+                    exception,
+                    result.Topic);
+            }
+        }
+
+        private void Rewind(IConsumer<string, byte[]> consumer, ConsumeResult<string, byte[]> result)
+        {
+            try
+            {
+                consumer.Seek(result.TopicPartitionOffset);
+            }
+            catch (KafkaException exception) when (!exception.Error.IsFatal)
+            {
+                // The partition moved to another consumer, which starts at the committed offset.
+                _owner._logger.LogEvent(
+                    AnyProtocolLogEvents.AcknowledgementRejected,
+                    LogSeverity.Warning,
+                    "Kafka could not rewind topic '{0}'; its partition is no longer assigned here.",
+                    exception,
+                    result.Topic);
+            }
+        }
+
+        private async ValueTask<bool> DelayRereadAsync(int failures)
+        {
+            var delay = TimeSpan.FromMilliseconds(Math.Min(100 * Math.Pow(2, Math.Min(failures - 1, 16)), 5_000));
+            await Task.Delay(delay, _quiescing.Token)
+                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            return !_quiescing.IsCancellationRequested;
         }
 
         private bool TryReserveAdmission()

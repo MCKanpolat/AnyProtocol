@@ -12,6 +12,7 @@ internal sealed class InboundSubscriptionHost
     private readonly InboundMessageRouter _router;
     private readonly List<ITransportSubscription> _subscriptions = [];
     private CancellationTokenSource? _runCancellation;
+    private CancellationTokenSource? _draining;
 
     public InboundSubscriptionHost(
         InboundRouteTable routes,
@@ -31,6 +32,9 @@ internal sealed class InboundSubscriptionHost
         }
 
         var runCancellation = new CancellationTokenSource();
+        var draining = new CancellationTokenSource();
+        var drainingToken = draining.Token;
+        _draining = draining;
         var startedSubscriptions = new List<ITransportSubscription>();
         try
         {
@@ -42,7 +46,8 @@ internal sealed class InboundSubscriptionHost
                             subscriptionPlan,
                             envelope,
                             token,
-                            runCancellation.Token),
+                            runCancellation.Token,
+                            drainingToken),
                         new SubscriptionOptions
                         {
                             ConsumerGroup = $"anyprotocol.rpc.{subscriptionPlan.Channel}"
@@ -61,7 +66,8 @@ internal sealed class InboundSubscriptionHost
                             subscriptionPlan,
                             envelope,
                             token,
-                            runCancellation.Token),
+                            runCancellation.Token,
+                            drainingToken),
                         new SubscriptionOptions
                         {
                             ConsumerGroup = registration.ConsumerGroup is null
@@ -99,6 +105,9 @@ internal sealed class InboundSubscriptionHost
 
     public void CancelRun() => _runCancellation?.Cancel();
 
+    /// <summary>Ends retry backoffs, so that waiting messages return to their broker.</summary>
+    public void BeginDrain() => _draining?.Cancel();
+
     public ValueTask<Exception?> StopAcceptingAsync()
         => StopAcceptingAsync(_subscriptions);
 
@@ -115,6 +124,8 @@ internal sealed class InboundSubscriptionHost
 
         _runCancellation?.Dispose();
         _runCancellation = null;
+        _draining?.Dispose();
+        _draining = null;
     }
 
     private static async ValueTask<Exception?> DisposeSubscriptionsAsync(

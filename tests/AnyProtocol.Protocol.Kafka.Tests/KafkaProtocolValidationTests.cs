@@ -52,7 +52,7 @@ public sealed class KafkaProtocolValidationTests
                 new SubscriptionOptions { MaxConcurrency = 0 }).AsTask());
         await Assert.ThrowsAsync<ArgumentNullException>(
             () => transport.SendToDeadLetterAsync("orders", null!, new InvalidOperationException()).AsTask());
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<DeadLetterUnavailableException>(
             () => transport.SendToDeadLetterAsync("orders", envelope, new InvalidOperationException()).AsTask());
 
         using var cancellation = new CancellationTokenSource();

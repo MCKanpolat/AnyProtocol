@@ -12,15 +12,6 @@ public sealed class RabbitMqOptionsTests
         => Assert.Equal("rabbitmq", ProtocolKey.RabbitMq.Value);
 
     [Fact]
-    public void Options_reject_non_positive_delivery_attempts()
-    {
-        var options = ValidOptions() with { MaxDeliveryAttempts = 0 };
-
-        Assert.Throws<ArgumentOutOfRangeException>(
-            () => new RabbitMqMessagingProtocol(options));
-    }
-
-    [Fact]
     public void Options_reject_invalid_connection_and_timing_values()
     {
         var valid = ValidOptions();
@@ -34,7 +25,7 @@ public sealed class RabbitMqOptionsTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new RabbitMqMessagingProtocol(
             valid with { PrefetchCount = 0 }));
         Assert.Throws<ArgumentNullException>(() => new RabbitMqMessagingProtocol(
-            valid with { ShouldRetryHandlerException = null! }));
+            valid with { DeadLetterEnvelopeFactory = null! }));
         Assert.Throws<ArgumentException>(() => new RabbitMqMessagingProtocol(
             valid with { DeadLetterSuffix = " " }));
         Assert.Throws<ArgumentOutOfRangeException>(() => new RabbitMqMessagingProtocol(
