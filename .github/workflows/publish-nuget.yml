@@ -70,6 +70,10 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
+          # Runtimes for the other test target frameworks.
+          dotnet-version: |
+            8.0.x
+            10.0.x
       - run: dotnet restore AnyProtocol.slnx --locked-mode
       - run: dotnet build AnyProtocol.slnx -c Release --no-restore
       - run: dotnet test AnyProtocol.slnx -c Release --no-build

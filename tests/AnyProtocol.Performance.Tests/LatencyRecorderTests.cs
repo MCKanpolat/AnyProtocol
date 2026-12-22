@@ -28,7 +28,8 @@ public sealed class LatencyRecorderTests
         Assert.Throws<InvalidOperationException>(() => empty.Complete(0, TimeSpan.FromSeconds(1)));
 
         var recorder = new LatencyRecorder();
-        recorder.Record(TimeSpan.FromMilliseconds(1.23456));
+        // 1.2347 ms: away from the rounding midpoint, so tick conversion cannot change the result.
+        recorder.Record(TimeSpan.FromTicks(12_347));
         Assert.Throws<InvalidOperationException>(() => recorder.Complete(2, TimeSpan.FromSeconds(1)));
         Assert.Equal(1.235, recorder.Complete(1, TimeSpan.FromSeconds(1)).P50Milliseconds);
     }
