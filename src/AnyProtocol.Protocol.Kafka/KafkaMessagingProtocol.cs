@@ -23,6 +23,10 @@ public sealed class KafkaMessagingProtocol :
         NullLogWriterFactory.Instance.CreateLogWriter(nameof(KafkaMessagingProtocol));
     private const string ReplyChannelPrefix = "_anyprotocol.reply.";
     private readonly KafkaProtocolOptions _options;
+
+    internal KafkaProtocolOptions Options => _options;
+
+    internal ILogWriter Logger => _logger;
     private readonly IProducer<string, byte[]> _producer;
     private readonly IAdminClient _admin;
     private readonly ConcurrentDictionary<string, Lazy<Task>> _topics = new(StringComparer.Ordinal);
@@ -216,29 +220,30 @@ public sealed class KafkaMessagingProtocol :
     /// </summary>
     /// <param name="cancellationToken">The token used to cancel the operation.</param>
     /// <returns>A task whose result contains the check readiness async.</returns>
-    public ValueTask<TransportReadinessResult> CheckReadinessAsync(
+    public async ValueTask<TransportReadinessResult> CheckReadinessAsync(
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (Volatile.Read(ref _disposed) != 0)
         {
-            return ValueTask.FromResult(
-                TransportReadinessResult.NotReady("The Kafka transport is disposed."));
+            return TransportReadinessResult.NotReady("The Kafka transport is disposed.");
         }
 
         if (_subscriptions.Values.Any(static subscription => subscription.IsFaulted))
         {
-            return ValueTask.FromResult(
-                TransportReadinessResult.NotReady("A Kafka subscription is faulted."));
+            return TransportReadinessResult.NotReady("A Kafka subscription is faulted.");
         }
 
         try
         {
-            var metadata = _admin.GetMetadata(TimeSpan.FromSeconds(2));
-            return ValueTask.FromResult(
-                metadata.Brokers.Count > 0
-                    ? TransportReadinessResult.Ready("Kafka broker metadata is available.")
-                    : TransportReadinessResult.NotReady("Kafka returned no broker metadata."));
+            // The metadata request blocks, which must not hold up the health check's thread.
+            var metadata = await Task
+                .Run(() => _admin.GetMetadata(TimeSpan.FromSeconds(2)), cancellationToken)
+                .WaitAsync(cancellationToken)
+                .ConfigureAwait(false);
+            return metadata.Brokers.Count > 0
+                ? TransportReadinessResult.Ready("Kafka broker metadata is available.")
+                : TransportReadinessResult.NotReady("Kafka returned no broker metadata.");
         }
         catch (KafkaException exception)
         {
@@ -247,8 +252,7 @@ public sealed class KafkaMessagingProtocol :
                 LogSeverity.Warning,
                 "Kafka readiness check failed.",
                 exception);
-            return ValueTask.FromResult(
-                TransportReadinessResult.NotReady("Kafka broker metadata is unavailable."));
+            return TransportReadinessResult.NotReady("Kafka broker metadata is unavailable.");
         }
     }
 
@@ -359,7 +363,7 @@ public sealed class KafkaMessagingProtocol :
         }
     }
 
-    private ConsumerConfig CreateConsumerConfig(string group, bool replyTopic)
+    internal ConsumerConfig CreateConsumerConfig(string group, bool replyTopic)
     {
         var config = new ConsumerConfig
         {
@@ -402,325 +406,4 @@ public sealed class KafkaMessagingProtocol :
                 char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-'
                     ? character
                     : '-'));
-
-    private sealed class KafkaSubscription : ITransportSubscription
-    {
-        private readonly KafkaMessagingProtocol _owner;
-        private readonly string _topic;
-        private readonly string _group;
-        private readonly Func<TransportEnvelope, CancellationToken, ValueTask> _handler;
-        private readonly int _workerCount;
-        private readonly bool _replyTopic;
-        private readonly CancellationTokenSource _stopping = new();
-        private readonly object _acceptingGate = new();
-        private readonly TaskCompletionSource _assigned =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private Task[] _workers = [];
-        private bool _accepting = true;
-        private int _pendingAdmissions;
-        private TaskCompletionSource? _admissionsDrained;
-        private int _disposed;
-        private readonly CancellationTokenSource _quiescing = new();
-        private volatile bool _faulted;
-
-        /// <summary>Whether consumption stopped although nobody asked it to.</summary>
-        public bool IsFaulted => _faulted;
-
-        public KafkaSubscription(
-            KafkaMessagingProtocol owner,
-            string topic,
-            string group,
-            Func<TransportEnvelope, CancellationToken, ValueTask> handler,
-            int workerCount,
-            bool replyTopic)
-        {
-            _owner = owner;
-            _topic = topic;
-            _group = group;
-            _handler = handler;
-            _workerCount = workerCount;
-            _replyTopic = replyTopic;
-        }
-
-        public event Action? Disposed;
-
-        public async Task StartAsync(CancellationToken cancellationToken)
-        {
-            _workers = Enumerable.Range(0, _workerCount)
-                .Select(index => Task.Run(() => RunWorkerAsync(index), CancellationToken.None))
-                .ToArray();
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
-                cancellationToken,
-                _stopping.Token);
-            timeout.CancelAfter(_owner._options.SubscriptionStartupTimeout);
-            try
-            {
-                await _assigned.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                throw new TimeoutException(
-                    $"Kafka subscription for topic '{_topic}' was not assigned within " +
-                    $"{_owner._options.SubscriptionStartupTimeout}.");
-            }
-        }
-
-        public async ValueTask DisposeAsync()
-        {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
-            {
-                return;
-            }
-
-            await _quiescing.CancelAsync().ConfigureAwait(false);
-            _stopping.Cancel();
-            try
-            {
-                await Task.WhenAll(_workers).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
-            {
-            }
-            finally
-            {
-                _stopping.Dispose();
-                Disposed?.Invoke();
-            }
-        }
-
-        public async ValueTask StopAcceptingAsync(CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            // A backoff before rereading a message must not hold up the drain.
-            await _quiescing.CancelAsync().ConfigureAwait(false);
-            Task? pendingAdmissions = null;
-            lock (_acceptingGate)
-            {
-                _accepting = false;
-                if (_pendingAdmissions != 0)
-                {
-                    _admissionsDrained ??= new TaskCompletionSource(
-                        TaskCreationOptions.RunContinuationsAsynchronously);
-                    pendingAdmissions = _admissionsDrained.Task;
-                }
-            }
-
-            if (pendingAdmissions is not null)
-            {
-                await pendingAdmissions.WaitAsync(cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        private async Task RunWorkerAsync(int workerIndex)
-        {
-            try
-            {
-                await ConsumeAsync(workerIndex).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
-            {
-            }
-            catch (Exception exception)
-            {
-                ReportFault(exception);
-                _assigned.TrySetException(exception);
-            }
-        }
-
-        private void ReportFault(Exception exception)
-        {
-            _faulted = true;
-            AnyProtocolDiagnostics.RecordTransportFailure("kafka", "subscription_faulted");
-            _owner._logger.LogEvent(
-                AnyProtocolLogEvents.SubscriptionFaulted,
-                LogSeverity.Error,
-                "Kafka consumer for topic '{0}' in group '{1}' stopped.",
-                exception,
-                _topic,
-                _group);
-        }
-
-        private async Task ConsumeAsync(int workerIndex)
-        {
-            var builder = new ConsumerBuilder<string, byte[]>(
-                _owner.CreateConsumerConfig(_group, _replyTopic));
-            if (_replyTopic)
-            {
-                builder.SetPartitionsAssignedHandler(
-                    (consumer, partitions) =>
-                    {
-                        var offsets = partitions
-                            .Select(
-                                partition =>
-                                {
-                                    var watermark = consumer.QueryWatermarkOffsets(
-                                        partition,
-                                        _owner._options.SubscriptionStartupTimeout);
-                                    return new TopicPartitionOffset(partition, watermark.High);
-                                })
-                            .ToArray();
-                        _assigned.TrySetResult();
-                        return offsets;
-                    });
-            }
-            else
-            {
-                builder.SetPartitionsAssignedHandler((_, _) => _assigned.TrySetResult());
-            }
-
-            using var consumer = builder.Build();
-            consumer.Subscribe(_topic);
-            var consecutiveFailures = 0;
-            try
-            {
-                while (!_stopping.IsCancellationRequested)
-                {
-                    ConsumeResult<string, byte[]>? result;
-                    try
-                    {
-                        result = consumer.Consume(_owner._options.ConsumerPollInterval);
-                    }
-                    catch (ConsumeException exception) when (exception.Error.IsFatal)
-                    {
-                        throw new InvalidOperationException(
-                            $"Kafka consumer '{_group}/{workerIndex}' failed: {exception.Error.Reason}",
-                            exception);
-                    }
-
-                    if (result is null || result.IsPartitionEOF)
-                    {
-                        continue;
-                    }
-
-                    var envelope = KafkaEnvelopeMapper.CreateEnvelope(result);
-                    try
-                    {
-                        if (!TryReserveAdmission())
-                        {
-                            break;
-                        }
-
-                        ValueTask handling;
-                        try
-                        {
-                            handling = _handler(envelope, _stopping.Token);
-                        }
-                        finally
-                        {
-                            CompleteAdmission();
-                        }
-
-                        await handling.ConfigureAwait(false);
-                    }
-                    catch (MessageAdmissionRejectedException)
-                    {
-                        break;
-                    }
-                    catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
-                    {
-                        break;
-                    }
-                    catch (DeadLetterUnavailableException exception)
-                    {
-                        ReportFault(exception);
-                        break;
-                    }
-                    catch (Exception exception)
-                    {
-                        // Not acknowledged: the offset stays uncommitted and the message is read again.
-                        _owner._logger.LogEvent(
-                            AnyProtocolLogEvents.UnhandledMessageError,
-                            LogSeverity.Error,
-                            "Kafka message from topic '{0}' was not processed; it is read again.",
-                            exception,
-                            result.Topic);
-                        Rewind(consumer, result);
-                        if (!await DelayRereadAsync(++consecutiveFailures).ConfigureAwait(false))
-                        {
-                            break;
-                        }
-
-                        continue;
-                    }
-
-                    consecutiveFailures = 0;
-                    Commit(consumer, result);
-                }
-            }
-            finally
-            {
-                consumer.Close();
-            }
-        }
-
-        private void Commit(IConsumer<string, byte[]> consumer, ConsumeResult<string, byte[]> result)
-        {
-            try
-            {
-                consumer.Commit(result);
-            }
-            catch (KafkaException exception) when (!exception.Error.IsFatal)
-            {
-                _owner._logger.LogEvent(
-                    AnyProtocolLogEvents.AcknowledgementRejected,
-                    LogSeverity.Warning,
-                    "Kafka did not take the commit of a processed message from topic '{0}'; " +
-                    "it will be delivered again.",
-                    exception,
-                    result.Topic);
-            }
-        }
-
-        private void Rewind(IConsumer<string, byte[]> consumer, ConsumeResult<string, byte[]> result)
-        {
-            try
-            {
-                consumer.Seek(result.TopicPartitionOffset);
-            }
-            catch (KafkaException exception) when (!exception.Error.IsFatal)
-            {
-                // The partition moved to another consumer, which starts at the committed offset.
-                _owner._logger.LogEvent(
-                    AnyProtocolLogEvents.AcknowledgementRejected,
-                    LogSeverity.Warning,
-                    "Kafka could not rewind topic '{0}'; its partition is no longer assigned here.",
-                    exception,
-                    result.Topic);
-            }
-        }
-
-        private async ValueTask<bool> DelayRereadAsync(int failures)
-        {
-            var delay = TimeSpan.FromMilliseconds(Math.Min(100 * Math.Pow(2, Math.Min(failures - 1, 16)), 5_000));
-            await Task.Delay(delay, _quiescing.Token)
-                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            return !_quiescing.IsCancellationRequested;
-        }
-
-        private bool TryReserveAdmission()
-        {
-            lock (_acceptingGate)
-            {
-                if (!_accepting)
-                {
-                    return false;
-                }
-
-                _pendingAdmissions++;
-                return true;
-            }
-        }
-
-        private void CompleteAdmission()
-        {
-            lock (_acceptingGate)
-            {
-                _pendingAdmissions--;
-                if (!_accepting && _pendingAdmissions == 0)
-                {
-                    _admissionsDrained?.TrySetResult();
-                }
-            }
-        }
-    }
 }

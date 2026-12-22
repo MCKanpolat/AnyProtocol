@@ -122,9 +122,10 @@ RabbitMQ contributes `Ready` only while its connection, channel, and exchange ar
 | 1702 | `ZeroMqHandlerFailed` | `ZeroMqMessagingProtocol` / Error |
 | 1703 | `ZeroMqPendingOutboundFailed` | `ZeroMqMessagingProtocol` / Error |
 | 1800 | `SubscriptionFaulted` | Kafka and RabbitMQ subscriptions / Error |
-| 1801 | `SubscriptionRestarted` | Reserved |
+| 1801 | `SubscriptionRestarted` | Kafka subscription / Warning |
 | 1802 | `AcknowledgementRejected` | Kafka and RabbitMQ subscriptions / Warning |
 | 1803 | `TransportCleanupFailed` | RabbitMQ transport / Warning |
+| 1804 | `ConsumeFailed` | Kafka subscription / Warning |
 | 1900 | `InboxLeaseLost` | `InboxDeduplicationFilter` / Warning |
 | 1901 | `InboxUpdateFailed` | `InboxDeduplicationFilter` / Warning |
 

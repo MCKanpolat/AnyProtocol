@@ -94,6 +94,10 @@ public static class AnyProtocolLogEvents
     /// </summary>
     public const int TransportCleanupFailed = 1803;
     /// <summary>
+    /// A consumer reported an error it can recover from.
+    /// </summary>
+    public const int ConsumeFailed = 1804;
+    /// <summary>
     /// The inbox lease of a running handler could not be renewed.
     /// </summary>
     public const int InboxLeaseLost = 1900;
