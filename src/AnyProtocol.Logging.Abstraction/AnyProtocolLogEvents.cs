@@ -101,6 +101,8 @@ public static class AnyProtocolLogEvents
     /// A consumer reported an error it can recover from.
     /// </summary>
     public const int ConsumeFailed = 1804;
+    /// <summary>A subscription without a consumer group started at the end of its topic.</summary>
+    public const int UngroupedSubscription = 1805;
     /// <summary>
     /// The inbox lease of a running handler could not be renewed.
     /// </summary>

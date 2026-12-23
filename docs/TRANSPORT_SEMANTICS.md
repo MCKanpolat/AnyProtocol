@@ -34,7 +34,7 @@ One owner decides. A transport acknowledges a delivery when its handler returns 
 
 InMemory and ZeroMQ deliver ungrouped subscriptions to every subscriber. Subscribers with the same non-null `ConsumerGroup` compete, with one group member selected per message.
 
-Kafka creates a unique group when `ConsumerGroup` is null, producing fan-out across subscriptions. An explicit shared group delegates competition and partition assignment to Kafka. `SubscriptionOptions.MaxConcurrency` creates that many consumers for a subscription, up to the topic's partition count.
+Kafka creates a unique group when `ConsumerGroup` is null, producing fan-out across subscriptions; such a subscription starts at the end of the topic, while a named group that is new starts with the oldest retained message. An explicit shared group delegates competition and partition assignment to Kafka. `SubscriptionOptions.MaxConcurrency` creates that many consumers for a subscription, up to the topic's partition count.
 
 RabbitMQ uses a server-named exclusive auto-delete queue for a null group, so each subscription receives a copy. A named group maps to one stable durable queue, so its consumers compete. Prefetch bounds unacknowledged delivery; concurrency above 1 can complete messages out of order.
 

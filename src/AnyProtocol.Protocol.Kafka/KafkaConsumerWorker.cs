@@ -130,22 +130,13 @@ internal sealed class KafkaConsumerWorker(KafkaSubscription subscription)
     private IConsumer<string, byte[]> BuildConsumer()
     {
         var builder = new ConsumerBuilder<string, byte[]>(
-            subscription.Owner.CreateConsumerConfig(subscription.Group, subscription.ReplyTopic));
-        if (subscription.ReplyTopic)
+            subscription.Owner.CreateConsumerConfig(subscription.Group, subscription.StartAtEnd));
+        if (subscription.StartAtEnd)
         {
             builder.SetPartitionsAssignedHandler(
                 (consumer, partitions) =>
                 {
-                    var offsets = partitions
-                        .Select(
-                            partition =>
-                            {
-                                var watermark = consumer.QueryWatermarkOffsets(
-                                    partition,
-                                    subscription.Owner.Options.SubscriptionStartupTimeout);
-                                return new TopicPartitionOffset(partition, watermark.High);
-                            })
-                        .ToArray();
+                    var offsets = subscription.StartOffsets(consumer, partitions);
                     OnAssigned();
                     return offsets;
                 });

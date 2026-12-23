@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using AnyProtocol.Abstraction;
@@ -21,7 +22,9 @@ public sealed class KafkaMessagingProtocol :
 {
     private volatile ILogWriter _logger =
         NullLogWriterFactory.Instance.CreateLogWriter(nameof(KafkaMessagingProtocol));
-    private const string ReplyChannelPrefix = "_anyprotocol.reply.";
+
+    // How long a reply topic that only the broker may create is waited for.
+    private static readonly TimeSpan ReplyTopicAppearance = TimeSpan.FromSeconds(5);
     private readonly KafkaProtocolOptions _options;
 
     internal KafkaProtocolOptions Options => _options;
@@ -105,9 +108,17 @@ public sealed class KafkaMessagingProtocol :
         ArgumentException.ThrowIfNullOrWhiteSpace(channel);
         ArgumentNullException.ThrowIfNull(envelope);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        // The producer publishes even for a canceled token and only cancels the wait.
+        cancellationToken.ThrowIfCancellationRequested();
 
         var topic = GetTopic(channel);
-        await EnsureTopicAsync(topic, IsReplyChannel(channel), cancellationToken).ConfigureAwait(false);
+        // A private topic belongs to the client that listens on it. Creating it here would bring
+        // back the topic of a client that is already gone.
+        if (!ReservedChannels.IsPrivateToClient(channel))
+        {
+            await EnsureTopicAsync(topic, replyTopic: false, cancellationToken).ConfigureAwait(false);
+        }
+
         await ProduceAsync(topic, envelope, cancellationToken).ConfigureAwait(false);
     }
 
@@ -139,9 +150,27 @@ public sealed class KafkaMessagingProtocol :
         }
 
         var topic = GetTopic(channel);
-        var replyTopic = IsReplyChannel(channel);
+        var replyTopic = ReservedChannels.IsPrivateToClient(channel);
         await EnsureTopicAsync(topic, replyTopic, cancellationToken).ConfigureAwait(false);
-        var group = string.IsNullOrWhiteSpace(options.ConsumerGroup)
+        if (replyTopic && !_options.AutoCreateTopics)
+        {
+            await RequireReplyTopicAsync(topic, cancellationToken).ConfigureAwait(false);
+        }
+
+        // Without a group every instance receives what is published while it listens.
+        var ungrouped = string.IsNullOrWhiteSpace(options.ConsumerGroup);
+        if (ungrouped && !replyTopic)
+        {
+            _logger.LogEvent(
+                AnyProtocolLogEvents.UngroupedSubscription,
+                LogSeverity.Info,
+                "Kafka subscription for topic '{0}' has no consumer group. This instance receives " +
+                "every message published from now on, and nothing published before.",
+                null,
+                topic);
+        }
+
+        var group = ungrouped
             ? $"{_options.ClientId}.{SanitizeGroup(channel)}.{Guid.NewGuid():N}"
             : options.ConsumerGroup;
         var id = Guid.NewGuid();
@@ -152,7 +181,8 @@ public sealed class KafkaMessagingProtocol :
             handler,
             await GetWorkerCountAsync(topic, options.MaxConcurrency, cancellationToken)
                 .ConfigureAwait(false),
-            replyTopic);
+            replyTopic,
+            startAtEnd: ungrouped || replyTopic);
         if (!_subscriptions.TryAdd(id, subscription))
         {
             throw new InvalidOperationException("Could not register the Kafka subscription.");
@@ -371,7 +401,8 @@ public sealed class KafkaMessagingProtocol :
         var specification = new TopicSpecification
         {
             Name = topic,
-            NumPartitions = _options.TopicPartitions,
+            // One partition keeps stream items in the order they were sent.
+            NumPartitions = replyTopic ? 1 : _options.TopicPartitions,
             ReplicationFactor = _options.TopicReplicationFactor
         };
         if (replyTopic)
@@ -394,7 +425,66 @@ public sealed class KafkaMessagingProtocol :
         }
     }
 
-    internal ConsumerConfig CreateConsumerConfig(string group, bool replyTopic)
+    private async Task RequireReplyTopicAsync(string topic, CancellationToken cancellationToken)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            // Asking for one topic also makes a broker that creates topics on demand create it.
+            var metadata = await Task
+                .Run(() => _admin.GetMetadata(topic, ReplyTopicAppearance), cancellationToken)
+                .WaitAsync(cancellationToken)
+                .ConfigureAwait(false);
+            if (metadata.Topics.Any(
+                    candidate => candidate.Topic == topic && candidate.Partitions.Count > 0))
+            {
+                return;
+            }
+
+            if (Stopwatch.GetElapsedTime(started) > ReplyTopicAppearance)
+            {
+                throw new InvalidOperationException(
+                    $"Kafka reply topic '{topic}' does not exist and cannot be created: " +
+                    "AutoCreateTopics is false and the broker does not create topics on demand. " +
+                    "A reply topic is private to one client instance, so it cannot be provisioned " +
+                    "beforehand. Enable AutoCreateTopics to use request/reply or streaming.");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(200), cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    internal async Task DeleteReplyTopicAsync(string topic)
+    {
+        _topics.TryRemove(topic, out _);
+        try
+        {
+            await _admin
+                .DeleteTopicsAsync(
+                    [topic],
+                    new DeleteTopicsOptions
+                    {
+                        RequestTimeout = ReplyTopicAppearance,
+                        OperationTimeout = ReplyTopicAppearance
+                    })
+                .ConfigureAwait(false);
+        }
+        catch (DeleteTopicsException exception) when (
+            exception.Results.All(result => result.Error.Code == ErrorCode.UnknownTopicOrPart))
+        {
+        }
+        catch (Exception exception)
+        {
+            _logger.LogEvent(
+                AnyProtocolLogEvents.TransportCleanupFailed,
+                LogSeverity.Warning,
+                "Kafka reply topic '{0}' could not be deleted.",
+                exception,
+                topic);
+        }
+    }
+
+    internal ConsumerConfig CreateConsumerConfig(string group, bool startAtEnd)
     {
         var config = new ConsumerConfig
         {
@@ -403,7 +493,7 @@ public sealed class KafkaMessagingProtocol :
             GroupId = group,
             EnableAutoCommit = false,
             EnableAutoOffsetStore = false,
-            AutoOffsetReset = replyTopic ? AutoOffsetReset.Latest : AutoOffsetReset.Earliest,
+            AutoOffsetReset = startAtEnd ? AutoOffsetReset.Latest : AutoOffsetReset.Earliest,
             AllowAutoCreateTopics = _options.AutoCreateTopics
         };
         KafkaProtocolOptionsValidator.ApplyOverrides(config, _options.ConsumerConfig);
@@ -427,9 +517,6 @@ public sealed class KafkaMessagingProtocol :
 
         return topic;
     }
-
-    private static bool IsReplyChannel(string channel)
-        => channel.StartsWith(ReplyChannelPrefix, StringComparison.Ordinal);
 
     private static string SanitizeGroup(string value)
         => string.Concat(

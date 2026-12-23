@@ -1,5 +1,6 @@
 using AnyProtocol.Abstraction;
 using AnyProtocol.Protocol.Abstraction;
+using Confluent.Kafka;
 
 namespace AnyProtocol.Protocol.Kafka;
 
@@ -17,7 +18,8 @@ internal sealed class KafkaSubscription : ITransportSubscription
     private bool _accepting = true;
     private int _pendingAdmissions;
     private TaskCompletionSource? _admissionsDrained;
-    private int _disposed;
+    private readonly Dictionary<TopicPartition, Offset> _startOffsets = [];
+    private Task? _disposal;
 
     public KafkaSubscription(
         KafkaMessagingProtocol owner,
@@ -25,8 +27,10 @@ internal sealed class KafkaSubscription : ITransportSubscription
         string group,
         Func<TransportEnvelope, CancellationToken, ValueTask> handler,
         int workerCount,
-        bool replyTopic)
+        bool replyTopic,
+        bool startAtEnd)
     {
+        StartAtEnd = startAtEnd;
         Owner = owner;
         Topic = topic;
         Group = group;
@@ -45,7 +49,11 @@ internal sealed class KafkaSubscription : ITransportSubscription
 
     public string Group { get; }
 
+    /// <summary>Gets whether the topic is private to this client and ends with the subscription.</summary>
     public bool ReplyTopic { get; }
+
+    /// <summary>Gets whether messages published before the subscription are skipped.</summary>
+    public bool StartAtEnd { get; }
 
     /// <summary>Gets whether a consumer stopped although nobody asked it to.</summary>
     public bool IsFaulted => _workers.Any(static worker => worker.IsFaulted);
@@ -138,18 +146,63 @@ internal sealed class KafkaSubscription : ITransportSubscription
         }
     }
 
-    public async ValueTask DisposeAsync()
+    /// <summary>
+    /// Places assigned partitions at the point where the subscription first saw them. A partition
+    /// that moves between the consumers of the subscription continues where it was.
+    /// </summary>
+    public TopicPartitionOffset[] StartOffsets(
+        IConsumer<string, byte[]> consumer,
+        List<TopicPartition> partitions)
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        var timeout = Owner.Options.SubscriptionStartupTimeout;
+        lock (_startOffsets)
         {
-            return;
-        }
+            var seen = partitions.Where(_startOffsets.ContainsKey).ToArray();
+            var committed = seen.Length == 0 ? [] : consumer.Committed(seen, timeout);
+            return partitions
+                .Select(
+                    partition =>
+                    {
+                        var position = committed.Find(entry => entry.TopicPartition == partition);
+                        if (position is not null && position.Offset != Offset.Unset)
+                        {
+                            return position;
+                        }
 
+                        if (!_startOffsets.TryGetValue(partition, out var start))
+                        {
+                            start = consumer.QueryWatermarkOffsets(partition, timeout).High;
+                            _startOffsets.Add(partition, start);
+                        }
+
+                        return new TopicPartitionOffset(partition, start);
+                    })
+                .ToArray();
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        lock (_acceptingGate)
+        {
+            // Every caller waits for the same disposal, so the owner cannot go away under it.
+            _disposal ??= DisposeCoreAsync();
+            return new ValueTask(_disposal);
+        }
+    }
+
+    private async Task DisposeCoreAsync()
+    {
+        await Task.Yield();
         await _quiescing.CancelAsync().ConfigureAwait(false);
         await _stopping.CancelAsync().ConfigureAwait(false);
         try
         {
             await Task.WhenAll(_running).ConfigureAwait(false);
+            if (ReplyTopic)
+            {
+                await Owner.DeleteReplyTopicAsync(Topic).ConfigureAwait(false);
+            }
         }
         finally
         {
