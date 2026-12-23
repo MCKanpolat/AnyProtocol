@@ -108,7 +108,7 @@ public sealed class ContractProxyTests
             ],
             new OutboundOperationExecutor(
                 new SingleServiceResolverFactory(typeof(object), new object()),
-                new AnyProtocol.Services.RequestAdmissionCoordinator()));
+                new OutboundOperationLifetime()));
 
         await invoker.SendAsync(method, new PartitionedRequest("customer-42", "created"));
 

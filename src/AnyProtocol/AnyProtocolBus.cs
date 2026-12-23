@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using AnyProtocol.Abstraction;
 using AnyProtocol.Configuration;
@@ -26,10 +27,10 @@ public sealed class AnyProtocolBus : IAnyProtocolBus, IAsyncDisposable
     /// <param name="runtimePlan">The immutable runtime plan.</param>
     /// <param name="transports">The transports.</param>
     /// <param name="dispatcher">The dispatcher.</param>
-    /// <param name="admission">The shared request admission coordinator.</param>
+    /// <param name="admission">The admission of inbound work.</param>
     /// <param name="shutdownOptions">The bounded shutdown policy.</param>
     /// <param name="logWriterFactory">The logging writer factory.</param>
-    /// <param name="outboundLifetime">The cancellation boundary for outbound operations.</param>
+    /// <param name="outboundLifetime">The admission and cancellation of outbound operations.</param>
     public AnyProtocolBus(
         RuntimePlan runtimePlan,
         TransportRegistry transports,
@@ -58,6 +59,7 @@ public sealed class AnyProtocolBus : IAnyProtocolBus, IAsyncDisposable
             new InboundRouteTable(runtimePlan, transports),
             new InboundMessageRouter(dispatcher, _admission, _logger));
         _admission.BeginDrain();
+        _outboundLifetime.Admission.BeginDrain();
     }
 
     /// <summary>
@@ -105,6 +107,7 @@ public sealed class AnyProtocolBus : IAnyProtocolBus, IAsyncDisposable
             catch
             {
                 _admission.BeginDrain();
+                _outboundLifetime.Admission.BeginDrain();
                 _outboundLifetime.CancelRun();
                 Volatile.Write(
                     ref _state,
@@ -161,9 +164,7 @@ public sealed class AnyProtocolBus : IAnyProtocolBus, IAsyncDisposable
                 var drained = false;
                 try
                 {
-                    drained = await _admission.WaitForIdleAsync(
-                            _shutdownOptions.DrainTimeout,
-                            cancellationToken)
+                    drained = await DrainAsync(_shutdownOptions.DrainTimeout, cancellationToken)
                         .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException exception)
@@ -180,12 +181,11 @@ public sealed class AnyProtocolBus : IAnyProtocolBus, IAsyncDisposable
                         LogSeverity.Warning,
                         "Forced shutdown cancellation started with {0} active operations.",
                         null,
-                        _admission.ActiveCount);
-                    AnyProtocolDiagnostics.RecordForcedShutdownCancellation(_admission.ActiveCount);
+                        ActiveCount);
+                    AnyProtocolDiagnostics.RecordForcedShutdownCancellation(ActiveCount);
                     _subscriptionHost.CancelRun();
                     _outboundLifetime.CancelRun();
-                    drained = await _admission.WaitForIdleAsync(
-                            _shutdownOptions.ForcedCancellationTimeout)
+                    drained = await DrainAsync(_shutdownOptions.ForcedCancellationTimeout)
                         .ConfigureAwait(false);
                 }
 
@@ -193,7 +193,7 @@ public sealed class AnyProtocolBus : IAnyProtocolBus, IAsyncDisposable
                 if (!drained)
                 {
                     var timeoutException = new TimeoutException(
-                        $"AnyProtocol still has {_admission.ActiveCount} active operation(s) after " +
+                        $"AnyProtocol still has {ActiveCount} active operation(s) after " +
                         $"the forced-cancellation timeout of " +
                         $"{_shutdownOptions.ForcedCancellationTimeout}.",
                         callerCancellation);
@@ -208,17 +208,16 @@ public sealed class AnyProtocolBus : IAnyProtocolBus, IAsyncDisposable
                     throw timeoutException;
                 }
             }
-            else if (_admission.ActiveCount != 0)
+            else if (ActiveCount != 0)
             {
                 _subscriptionHost.CancelRun();
                 _outboundLifetime.CancelRun();
-                var drained = await _admission.WaitForIdleAsync(
-                        _shutdownOptions.ForcedCancellationTimeout)
+                var drained = await DrainAsync(_shutdownOptions.ForcedCancellationTimeout)
                     .ConfigureAwait(false);
                 if (!drained)
                 {
                     throw new TimeoutException(
-                        $"AnyProtocol still has {_admission.ActiveCount} active operation(s) after " +
+                        $"AnyProtocol still has {ActiveCount} active operation(s) after " +
                         $"the forced-cancellation timeout of " +
                         $"{_shutdownOptions.ForcedCancellationTimeout}.");
                 }
@@ -284,13 +283,12 @@ public sealed class AnyProtocolBus : IAnyProtocolBus, IAsyncDisposable
             }
 
             Volatile.Write(ref _state, (int)AnyProtocolBusState.Stopping);
-            var drained = await _admission.WaitForIdleAsync(
-                    _shutdownOptions.ForcedCancellationTimeout)
+            var drained = await DrainAsync(_shutdownOptions.ForcedCancellationTimeout)
                 .ConfigureAwait(false);
             if (!drained)
             {
                 var timeoutException = new TimeoutException(
-                    $"AnyProtocol still has {_admission.ActiveCount} active operation(s) after " +
+                    $"AnyProtocol still has {ActiveCount} active operation(s) after " +
                     $"the forced-cancellation timeout of " +
                     $"{_shutdownOptions.ForcedCancellationTimeout}.");
                 if (exceptions.Count != 0)
@@ -328,6 +326,27 @@ public sealed class AnyProtocolBus : IAnyProtocolBus, IAsyncDisposable
         {
             _lifecycleLock.Release();
         }
+    }
+
+    private int ActiveCount => _admission.ActiveCount + _outboundLifetime.Admission.ActiveCount;
+
+    // Inbound work ends first, so that handlers can still use the outbound side. The timeout covers
+    // both phases together, which keeps shutdown within what the host allows.
+    private async ValueTask<bool> DrainAsync(
+        TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        var started = Stopwatch.GetTimestamp();
+        _admission.BeginDrain();
+        var inbound = await _admission.WaitForIdleAsync(timeout, cancellationToken)
+            .ConfigureAwait(false);
+        _outboundLifetime.Admission.BeginDrain();
+        var remaining = timeout - Stopwatch.GetElapsedTime(started);
+        var outbound = await _outboundLifetime.Admission.WaitForIdleAsync(
+                remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero,
+                cancellationToken)
+            .ConfigureAwait(false);
+        return inbound && outbound;
     }
 
     private static async ValueTask<Exception?> DisposeAllAsync(
