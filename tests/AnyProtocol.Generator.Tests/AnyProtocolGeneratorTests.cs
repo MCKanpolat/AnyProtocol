@@ -69,6 +69,26 @@ public sealed class AnyProtocolGeneratorTests
     }
 
     [Fact]
+    public void Reports_diagnostic_for_open_generic_event_publisher()
+    {
+        const string source = """
+            using AnyProtocol.Configuration;
+
+            namespace Demo;
+
+            public static class Setup
+            {
+                public static void Configure<TEvent>(LinkBuilder link)
+                    where TEvent : class
+                    => link.AddEventPublisher<TEvent>();
+            }
+            """;
+
+        var diagnostic = AssertDiagnostic(Run(source), "CLNK007");
+        Assert.Contains("event type must be closed", diagnostic.GetMessage());
+    }
+
+    [Fact]
     public void Deduplicates_duplicate_event_registration()
     {
         const string source = """

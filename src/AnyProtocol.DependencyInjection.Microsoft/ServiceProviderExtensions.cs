@@ -140,25 +140,21 @@ public static class ServiceProviderExtensions
         foreach (var eventRegistration in runtimePlan.EventRegistrations)
         {
             services.AddScoped(eventRegistration.HandlerType);
-            var eventTransport = runtimePlan.RegisteredTransports[eventRegistration.Protocol];
-            if (eventTransport is not ISendTransport)
-            {
-                // Native server transports receive events through their host endpoint and
-                // intentionally do not expose a publisher capability.
-                continue;
-            }
+        }
 
-            var publisherService = typeof(IEventPublisher<>).MakeGenericType(eventRegistration.EventType);
-            var publisherType = typeof(EventPublisher<>).MakeGenericType(eventRegistration.EventType);
+        foreach (var eventPublisher in runtimePlan.EventPublishers)
+        {
+            var publisherService = typeof(IEventPublisher<>).MakeGenericType(eventPublisher.EventType);
+            var publisherType = typeof(EventPublisher<>).MakeGenericType(eventPublisher.EventType);
             services.AddSingleton(
                 publisherService,
                 provider => Activator.CreateInstance(
                     publisherType,
                     provider.GetRequiredService<TransportRegistry>()
-                        .GetRequired(eventRegistration.TransportName) as ISendTransport,
+                        .GetRequired(eventPublisher.Protocol.Value) as ISendTransport,
                     provider.GetRequiredService<IMessageSerializer>(),
-                    eventRegistration.Channel,
-                    eventRegistration.TransportName,
+                    eventPublisher.Channel,
+                    eventPublisher.Protocol.Value,
                     provider.GetRequiredService<OutboundOperationExecutor>(),
                     provider.GetRequiredService<IMessageEnvelopeFactory>(),
                     provider.GetRequiredService<LargePayloadOffloader>())!);

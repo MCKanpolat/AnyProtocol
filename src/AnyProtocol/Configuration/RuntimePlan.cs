@@ -17,6 +17,7 @@ public sealed class RuntimePlan
         ImmutableArray<ClientRegistration> clients,
         ImmutableArray<ServerRegistration> servers,
         ImmutableArray<EventRegistration> events,
+        ImmutableArray<EventPublisherRegistration> publishers,
         ImmutableArray<IMessageFilter> clientFilters,
         ImmutableArray<IMessageFilter> serverFilters,
         FrozenDictionary<Type, ClientPlan> clientsByContract,
@@ -32,6 +33,7 @@ public sealed class RuntimePlan
         ClientRegistrations = clients;
         ServerRegistrations = servers;
         EventRegistrations = events;
+        EventPublishers = publishers;
         RegisteredClientFilters = clientFilters;
         RegisteredServerFilters = serverFilters;
         ClientsByContract = clientsByContract;
@@ -60,6 +62,9 @@ public sealed class RuntimePlan
 
     /// <summary>Gets immutable event registration snapshots.</summary>
     public ImmutableArray<EventRegistration> EventRegistrations { get; }
+
+    /// <summary>Gets where each event is published; one entry per event type.</summary>
+    public ImmutableArray<EventPublisherRegistration> EventPublishers { get; }
 
     /// <summary>Gets the immutable client filter sequence.</summary>
     public ImmutableArray<IMessageFilter> RegisteredClientFilters { get; }

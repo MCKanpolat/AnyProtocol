@@ -67,6 +67,23 @@ link.AddServer<IOrders, Orders>(server => server.UseProtocols(
 
 Validation is atomic: if any selected protocol is unknown or lacks a capability required by any contract method, configuration build fails and no partial endpoint set is exposed. If MCP is selected, host startup also requires `AddAnyProtocolMcp()` plus `MapAnyProtocolMcp()`, or `AddAnyProtocolMcpStdio()`; an incomplete exposure stops the host.
 
+## Events
+
+`AddEventHandler<TEvent, THandler>` subscribes a handler and also registers `IEventPublisher<TEvent>`. A service that only publishes registers the publisher alone:
+
+```csharp
+link.AddEventPublisher<OrderPlaced>(events => events.UseProtocol(ProtocolKey.Kafka));
+```
+
+One event can have several handlers in one service, each with its own consumer group, and each group receives every event:
+
+```csharp
+link.AddEventHandler<OrderPlaced, BillOrder>(events => events.ConsumerGroup("billing"));
+link.AddEventHandler<OrderPlaced, ShipOrder>(events => events.ConsumerGroup("shipping"));
+```
+
+An event is published to one place. When its handlers use different transports or channels, startup fails until `AddEventPublisher` says which one.
+
 ## Concurrency
 
 `WithConcurrency` sets how many messages a subscription handles at once:

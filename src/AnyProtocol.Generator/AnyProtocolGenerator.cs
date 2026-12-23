@@ -147,6 +147,32 @@ public sealed class AnyProtocolGenerator : IIncrementalGenerator
             .Select(static (registration, _) => registration!)
             .Collect();
 
+        var publisherRegistrations = context.SyntaxProvider.CreateSyntaxProvider(
+                static (node, _) =>
+                    node is InvocationExpressionSyntax
+                    {
+                        Expression: MemberAccessExpressionSyntax
+                        {
+                            Name: GenericNameSyntax
+                            {
+                                Identifier.ValueText: "AddEventPublisher"
+                            }
+                        }
+                    },
+                static (syntaxContext, _) => FindOpenPublisher(syntaxContext))
+            .Where(static location => location is not null);
+
+        // A publisher needs no generated code, only a closed event type.
+        context.RegisterSourceOutput(
+            publisherRegistrations,
+            static (productionContext, candidate) => productionContext.ReportDiagnostic(
+                Diagnostic.Create(
+                    UndiscoverableRegistration,
+                    candidate!.Location,
+                    candidate.DisplayName,
+                    "the event type must be closed; register each closed event directly with " +
+                    "AddEventPublisher<TEvent>()")));
+
         context.RegisterSourceOutput(
             registrations,
             static (productionContext, discovered) =>
@@ -241,6 +267,23 @@ public sealed class AnyProtocolGenerator : IIncrementalGenerator
         return new RegistrationCandidate(
             registeredType as INamedTypeSymbol,
             registeredType,
+            invocation.GetLocation());
+    }
+
+    private static OpenPublisherCandidate? FindOpenPublisher(GeneratorSyntaxContext context)
+    {
+        var invocation = (InvocationExpressionSyntax)context.Node;
+        if (context.SemanticModel.GetSymbolInfo(invocation).Symbol is not IMethodSymbol method ||
+            method.Name != "AddEventPublisher" ||
+            method.TypeArguments.Length != 1 ||
+            method.ContainingType.ToDisplayString() != LinkBuilderType ||
+            !ContainsTypeParameter(method.TypeArguments[0]))
+        {
+            return null;
+        }
+
+        return new OpenPublisherCandidate(
+            method.TypeArguments[0].ToDisplayString(),
             invocation.GetLocation());
     }
 
@@ -1104,5 +1147,12 @@ public sealed class AnyProtocolGenerator : IIncrementalGenerator
             $"{RegisteredEventType.ToDisplayString()} / {RegisteredHandlerType.ToDisplayString()}";
 
         public Location Location { get; }
+    }
+
+    private sealed class OpenPublisherCandidate(string displayName, Location location)
+    {
+        public string DisplayName { get; } = displayName;
+
+        public Location Location { get; } = location;
     }
 }
