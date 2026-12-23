@@ -8,6 +8,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\AnyProtocol\AnyProtocol.csproj" />
+    <ProjectReference Include="..\..\src\AnyProtocol.DependencyInjection.Microsoft\AnyProtocol.DependencyInjection.Microsoft.csproj" />
+    <ProjectReference Include="..\..\src\AnyProtocol.Serializer.TextJson\AnyProtocol.Serializer.TextJson.csproj" />
     <ProjectReference Include="..\..\src\AnyProtocol.Protocol.InMemory\AnyProtocol.Protocol.InMemory.csproj" />
     <ProjectReference Include="..\..\src\AnyProtocol.Protocol.Kafka\AnyProtocol.Protocol.Kafka.csproj" />
     <ProjectReference Include="..\..\src\AnyProtocol.Protocol.RabbitMq\AnyProtocol.Protocol.RabbitMq.csproj" />

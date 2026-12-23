@@ -18,7 +18,7 @@ All unspecified `TransportSemantics` Boolean properties are `false`.
 ## Delivery, ordering, and durability
 
 - **At most once** means AnyProtocol does not redeliver after a failed accepted send. Loss remains possible on process, connection, or peer failure.
-- **Kafka at least once** uses producer idempotence and `Acks.All`, disables consumer auto-commit/offset-store, and stores offsets after successful handling. Handler re-execution remains possible.
+- **Kafka at least once** uses producer idempotence and `Acks.All`, stores an offset only after successful handling, and commits stored offsets in the background, so a killed process can also see messages it finished shortly before. Handler re-execution remains possible.
 - **RabbitMQ at least once** uses persistent mandatory confirmed publishing, manual acknowledgements, and a durable dead-letter exchange. Handler re-execution remains possible.
 - **Per channel** applies to the transport's send path; concurrent handlers (`WithConcurrency` above 1) can complete out of order. RPC subscriptions default to 8 and events to 1.
 - **Per partition** is Kafka's boundary. `[PartitionKey]` is supported only by Kafka and is required on every operation when `RequireOrdering(PerPartition)` is configured.

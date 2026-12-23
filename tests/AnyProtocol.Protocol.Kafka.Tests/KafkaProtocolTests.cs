@@ -133,6 +133,66 @@ public sealed class KafkaProtocolTests(KafkaFixture fixture)
             consumed.Select(result => Encoding.UTF8.GetString(result.Message.Value)));
     }
 
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Handled_message_is_committed_before_its_partition_is_given_up(bool rebalance)
+    {
+        fixture.RequireKafka();
+        var prefix = $"committed-{Guid.NewGuid():N}";
+        var options = new SubscriptionOptions { ConsumerGroup = $"{prefix}.workers" };
+        // Too long to pass during the test: only giving up the partition can commit. The attempt to
+        // turn the background commit off must be ignored.
+        KafkaMessagingProtocol CreateTransport() => new(new KafkaProtocolOptions
+        {
+            BootstrapServers = fixture.BootstrapServers,
+            TopicPrefix = prefix,
+            ConsumerConfig = new Dictionary<string, string>
+            {
+                ["auto.commit.interval.ms"] = "600000",
+                ["enable.auto.commit"] = "false"
+            }
+        });
+        using var admin = new AdminClientBuilder(
+            new AdminClientConfig { BootstrapServers = fixture.BootstrapServers }).Build();
+        async Task<long> CommittedMessagesAsync()
+        {
+            var groups = await admin.ListConsumerGroupOffsetsAsync(
+                [new ConsumerGroupTopicPartitions(options.ConsumerGroup, null)]);
+            return groups[0].Partitions.Sum(partition => Math.Max(0, partition.Offset.Value));
+        }
+
+        await using var transport = CreateTransport();
+        var handled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var subscription = await transport.SubscribeAsync(
+            "orders.committed",
+            (_, _) =>
+            {
+                handled.TrySetResult();
+                return ValueTask.CompletedTask;
+            },
+            options);
+        await using var _ = subscription;
+        await transport.SendAsync("orders.committed", new TransportEnvelope(new MessageHeaders(), new byte[1]));
+        await handled.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await Task.Delay(500);
+        Assert.Equal(0, await CommittedMessagesAsync());
+
+        if (rebalance)
+        {
+            await using var joining = await transport.SubscribeAsync(
+                "orders.committed",
+                static (_, _) => ValueTask.CompletedTask,
+                options);
+            await EventuallyAsync(async () => await CommittedMessagesAsync() == 1);
+        }
+        else
+        {
+            await subscription.DisposeAsync();
+            await EventuallyAsync(async () => await CommittedMessagesAsync() == 1);
+        }
+    }
+
     [SkippableFact]
     public async Task In_flight_delivery_completes_during_consumer_group_rebalance()
     {

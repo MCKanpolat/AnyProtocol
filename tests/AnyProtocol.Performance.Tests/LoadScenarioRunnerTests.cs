@@ -8,6 +8,8 @@ public sealed class LoadScenarioRunnerTests
     [InlineData("event")]
     [InlineData("request-reply")]
     [InlineData("competing-consumers")]
+    [InlineData("bus-event")]
+    [InlineData("bus-request-reply")]
     public async Task InMemory_scenarios_complete_without_errors(string scenario)
     {
         var options = new LoadTestOptions
