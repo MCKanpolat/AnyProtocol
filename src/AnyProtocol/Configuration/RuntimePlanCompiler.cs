@@ -14,6 +14,7 @@ internal sealed class RuntimePlanCompiler(ContractDescriptorFactory descriptorFa
         RejectDuplicateClientContracts(definition.Clients);
         RejectDuplicateEventRoutes(definition.Events);
 
+        var publishers = ResolvePublishers(definition);
         var transports = definition.Transports.ToFrozenDictionary();
         var clients = definition.Clients.Select(Snapshot).ToImmutableArray();
         var servers = definition.Servers.Select(Snapshot).ToImmutableArray();
@@ -61,6 +62,7 @@ internal sealed class RuntimePlanCompiler(ContractDescriptorFactory descriptorFa
             clients,
             servers,
             events,
+            publishers,
             definition.ClientFilters.ToImmutableArray(),
             definition.ServerFilters.ToImmutableArray(),
             clientPlans,
@@ -145,14 +147,62 @@ internal sealed class RuntimePlanCompiler(ContractDescriptorFactory descriptorFa
             .GroupBy(static registration => (
                 registration.Protocol,
                 registration.Channel,
-                registration.EventType))
+                registration.EventType,
+                registration.ConsumerGroup))
             .FirstOrDefault(static group => group.Count() > 1);
         if (duplicate is not null)
         {
             throw new InvalidOperationException(
                 $"Event '{duplicate.Key.EventType.FullName}' is registered more than once " +
-                $"for protocol '{duplicate.Key.Protocol}' and channel '{duplicate.Key.Channel}'.");
+                $"for protocol '{duplicate.Key.Protocol}', channel '{duplicate.Key.Channel}' and " +
+                $"consumer group '{duplicate.Key.ConsumerGroup ?? "(none)"}'.");
         }
+    }
+
+    // An event is published to one place: the registered publisher, or else the single place its
+    // handlers listen on. Native server transports only receive, so they are not a place to publish.
+    private static ImmutableArray<EventPublisherRegistration> ResolvePublishers(LinkDefinition definition)
+    {
+        var chosen = new Dictionary<Type, EventPublisherRegistration>();
+        foreach (var publisher in definition.Publishers)
+        {
+            if (!chosen.TryAdd(publisher.EventType, publisher))
+            {
+                throw new InvalidOperationException(
+                    $"Event publisher '{publisher.EventType.FullName}' is registered more than once.");
+            }
+        }
+
+        var handled = definition.Events
+            .Where(registration => definition.Transports[registration.Protocol] is ISendTransport)
+            .GroupBy(static registration => registration.EventType);
+        foreach (var handlers in handled)
+        {
+            if (chosen.ContainsKey(handlers.Key))
+            {
+                continue;
+            }
+
+            var targets = handlers
+                .GroupBy(static registration => (registration.Protocol, registration.Channel))
+                .ToArray();
+            if (targets.Length > 1)
+            {
+                throw new InvalidOperationException(
+                    $"Event '{handlers.Key.FullName}' is handled on " +
+                    string.Join(
+                        " and ",
+                        targets.Select(static target =>
+                            $"'{target.Key.Protocol}' channel '{target.Key.Channel}'")) +
+                    $", so it is unclear where to publish it. Choose with " +
+                    $"AddEventPublisher<{handlers.Key.Name}>(...).");
+            }
+
+            var (protocol, channel) = targets[0].Key;
+            chosen.Add(handlers.Key, new EventPublisherRegistration(handlers.Key, protocol, channel));
+        }
+
+        return [.. chosen.Values];
     }
 
     private static string GetDefaultMcpToolName(Type contractType, string methodName)

@@ -18,6 +18,8 @@ internal sealed class LinkDefinition
 
     internal List<EventRegistration> Events { get; } = [];
 
+    internal List<EventPublisherRegistration> Publishers { get; } = [];
+
     internal List<IMessageFilter> ClientFilters { get; } = [];
 
     internal List<IMessageFilter> ServerFilters { get; } = [];
@@ -131,40 +133,32 @@ internal sealed class LinkDefinition
                     "event consumer groups");
             }
 
-            var partitionKeys = GetPartitionKeys(registration.EventType);
-            if (partitionKeys.Length > 1)
-            {
-                throw new InvalidOperationException(
-                    $"Event '{registration.EventType.FullName}' contains more than one " +
-                    "[PartitionKey] property.");
-            }
-
-            if (partitionKeys.Length == 1 && !transport.Semantics.SupportsPartitioning)
-            {
-                throw new InvalidOperationException(
-                    $"Event '{registration.EventType.FullName}' uses [PartitionKey], but transport " +
-                    $"'{registration.Protocol}' does not support partitioning.");
-            }
-
-            if (partitionKeys is [{ CanRead: false }] ||
-                partitionKeys is [{ } partitionKey] &&
-                partitionKey.GetIndexParameters().Length != 0)
-            {
-                throw new InvalidOperationException(
-                    $"Event [PartitionKey] property '{partitionKeys[0].Name}' must be readable " +
-                    "and non-indexed.");
-            }
-
-            ValidateOrdering(
-                registration.EventType.FullName ?? registration.EventType.Name,
-                registration.Protocol.Value,
+            ValidateEventTarget(
+                registration.EventType,
+                registration.Protocol,
                 registration.RequiredOrdering,
-                partitionKeys.Length == 1,
-                transport.Semantics);
+                transport);
             ValidateConcurrency(
                 registration.EventType.FullName ?? registration.EventType.Name,
                 registration.RequiredOrdering,
                 registration.Concurrency);
+        }
+
+        foreach (var publisher in Publishers)
+        {
+            if (!Transports.TryGetValue(publisher.Protocol, out var transport) ||
+                transport is not ISendTransport)
+            {
+                throw new InvalidOperationException(
+                    $"Event publisher '{publisher.EventType.FullName}' needs a registered " +
+                    $"transport that can publish, but '{publisher.Protocol}' is not one.");
+            }
+
+            ValidateEventTarget(
+                publisher.EventType,
+                publisher.Protocol,
+                publisher.RequiredOrdering,
+                transport);
         }
 
         var duplicateRoute = Servers
@@ -188,6 +182,44 @@ internal sealed class LinkDefinition
         }
 
         ValidateChannelConcurrency(descriptorFactory);
+    }
+
+    private static void ValidateEventTarget(
+        Type eventType,
+        ProtocolKey protocol,
+        TransportOrdering requiredOrdering,
+        IMessagingProtocol transport)
+    {
+        var partitionKeys = GetPartitionKeys(eventType);
+        if (partitionKeys.Length > 1)
+        {
+            throw new InvalidOperationException(
+                $"Event '{eventType.FullName}' contains more than one " +
+                "[PartitionKey] property.");
+        }
+
+        if (partitionKeys.Length == 1 && !transport.Semantics.SupportsPartitioning)
+        {
+            throw new InvalidOperationException(
+                $"Event '{eventType.FullName}' uses [PartitionKey], but transport " +
+                $"'{protocol}' does not support partitioning.");
+        }
+
+        if (partitionKeys is [{ CanRead: false }] ||
+            partitionKeys is [{ } partitionKey] &&
+            partitionKey.GetIndexParameters().Length != 0)
+        {
+            throw new InvalidOperationException(
+                $"Event [PartitionKey] property '{partitionKeys[0].Name}' must be readable " +
+                "and non-indexed.");
+        }
+
+        ValidateOrdering(
+            eventType.FullName ?? eventType.Name,
+            protocol.Value,
+            requiredOrdering,
+            partitionKeys.Length == 1,
+            transport.Semantics);
     }
 
     // Methods of one channel share a subscription, so they cannot ask for different concurrency.
@@ -642,4 +674,14 @@ public sealed record EventRegistration(
 
     /// <summary>Gets the configured handler concurrency, when one was set.</summary>
     public int? Concurrency { get; init; }
+}
+
+/// <summary>Where an event is published.</summary>
+/// <param name="EventType">The event type.</param>
+/// <param name="Protocol">The protocol the event is published on.</param>
+/// <param name="Channel">The channel the event is published to.</param>
+public sealed record EventPublisherRegistration(Type EventType, ProtocolKey Protocol, string Channel)
+{
+    /// <summary>Gets the ordering the transport has to guarantee.</summary>
+    public TransportOrdering RequiredOrdering { get; init; }
 }

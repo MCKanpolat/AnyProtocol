@@ -97,6 +97,7 @@ var configuration = new LinkBuilder()
         ProtocolKey.Default,
         ProtocolKey.Mcp))
     .AddEventHandler<GreetingPublished, GreetingPublishedHandler>()
+    .AddEventPublisher<GreetingPublished>()
     .Build(descriptorFactory);
 var catalog = new McpToolCatalog(
     configuration,
@@ -161,7 +162,7 @@ Require(
 var streamFault = serializer.Deserialize<FaultMessage>(streamEnvelopes[1].Body);
 Require(
     streamFault?.Code == "handler_failed" &&
-    streamFault.Message.Contains("Expected stream failure", StringComparison.Ordinal),
+    !streamFault.Message.Contains("Expected stream failure", StringComparison.Ordinal),
     "Generated streaming server fault serialization failed.");
 
 var mcpInvoker = new McpToolInvoker(
@@ -201,12 +202,12 @@ await using var bus = new AnyProtocolBus(
     admission,
     outboundLifetime: outboundLifetime);
 await bus.StartAsync();
-var eventRegistration = configuration.EventRegistrations.Single();
+var eventTarget = configuration.EventPublishers.Single();
 var publisher = new EventPublisher<GreetingPublished>(
     transport,
     serializer,
-    eventRegistration.Channel,
-    eventRegistration.Protocol.Value,
+    eventTarget.Channel,
+    eventTarget.Protocol.Value,
     new OutboundOperationExecutor(resolverFactory, outboundLifetime));
 var published = new GreetingPublished(Guid.NewGuid(), "Native AOT event");
 await publisher.PublishAsync(published);

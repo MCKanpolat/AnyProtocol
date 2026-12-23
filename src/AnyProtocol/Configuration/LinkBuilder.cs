@@ -224,8 +224,7 @@ public sealed class LinkBuilder
         where TEvent : class
         where THandler : class, IEventConsumer<TEvent>
     {
-        var options = new EventOptionsBuilder(
-            $"anyprotocol.event.{ToKebabCase(typeof(TEvent).Name)}");
+        var options = new EventOptionsBuilder(DefaultEventChannel(typeof(TEvent)));
         configure?.Invoke(options);
         _definition.Events.Add(
             new EventRegistration(
@@ -238,6 +237,30 @@ public sealed class LinkBuilder
                 RequiredOrdering = options.RequiredOrdering,
                 Delivery = options.Delivery,
                 Concurrency = options.Concurrency
+            });
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a publisher for an event this application does not have to handle. It also
+    /// chooses where to publish when the handlers of the event use different transports or
+    /// channels.
+    /// </summary>
+    /// <param name="configure">Sets the transport and channel.</param>
+    /// <returns>This builder.</returns>
+    public LinkBuilder AddEventPublisher<
+        [System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(
+            System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties)]
+        TEvent>(
+        Action<EventPublisherOptionsBuilder>? configure = null)
+        where TEvent : class
+    {
+        var options = new EventPublisherOptionsBuilder(DefaultEventChannel(typeof(TEvent)));
+        configure?.Invoke(options);
+        _definition.Publishers.Add(
+            new EventPublisherRegistration(typeof(TEvent), options.Protocol, options.Channel)
+            {
+                RequiredOrdering = options.RequiredOrdering
             });
         return this;
     }
@@ -262,6 +285,9 @@ public sealed class LinkBuilder
         var factory = descriptorFactory ?? new ContractDescriptorFactory();
         return new RuntimePlanCompiler(factory).Compile(_definition);
     }
+
+    private static string DefaultEventChannel(Type eventType)
+        => $"anyprotocol.event.{ToKebabCase(eventType.Name)}";
 
     private static string ToKebabCase(string value)
     {
@@ -568,6 +594,55 @@ public sealed class EventOptionsBuilder(string defaultChannel)
 
     /// <summary>Requires the selected transport to guarantee the specified ordering.</summary>
     public EventOptionsBuilder RequireOrdering(TransportOrdering ordering)
+    {
+        RequiredOrdering = ordering;
+        return this;
+    }
+}
+
+/// <summary>Configures where an event is published.</summary>
+public sealed class EventPublisherOptionsBuilder(string defaultChannel)
+{
+    internal ProtocolKey Protocol { get; private set; } = ProtocolKey.Default;
+
+    internal string Channel { get; private set; } = defaultChannel;
+
+    internal TransportOrdering RequiredOrdering { get; private set; }
+
+    /// <summary>Publishes through the named transport.</summary>
+    /// <param name="name">The registered instance name.</param>
+    /// <returns>This builder.</returns>
+    public EventPublisherOptionsBuilder UseTransport(string name)
+        => UseProtocol(ProtocolKey.Create(name));
+
+    /// <summary>Publishes through the given protocol.</summary>
+    /// <param name="protocol">The protocol registration key.</param>
+    /// <returns>This builder.</returns>
+    public EventPublisherOptionsBuilder UseProtocol(ProtocolKey protocol)
+    {
+        if (string.IsNullOrWhiteSpace(protocol.Value))
+        {
+            throw new ArgumentException("A protocol key is required.", nameof(protocol));
+        }
+
+        Protocol = protocol;
+        return this;
+    }
+
+    /// <summary>Publishes to the given channel.</summary>
+    /// <param name="channel">The logical message channel.</param>
+    /// <returns>This builder.</returns>
+    public EventPublisherOptionsBuilder UseChannel(string channel)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(channel);
+        Channel = channel;
+        return this;
+    }
+
+    /// <summary>Requires the transport to guarantee the given ordering.</summary>
+    /// <param name="ordering">The required ordering.</param>
+    /// <returns>This builder.</returns>
+    public EventPublisherOptionsBuilder RequireOrdering(TransportOrdering ordering)
     {
         RequiredOrdering = ordering;
         return this;

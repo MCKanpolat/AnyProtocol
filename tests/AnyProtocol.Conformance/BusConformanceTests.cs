@@ -73,6 +73,33 @@ public abstract class BusConformanceTests
             });
 
     [SkippableFact]
+    public async Task A_service_without_a_handler_publishes_to_every_group_of_another()
+    {
+        await using var topology = CreateTopology(new BusTopologySettings());
+        await using var consumer = await BusHost.StartAsync(
+            topology.CreateServerTransport(),
+            link =>
+            {
+                link.AddEventHandler<BusEvent, BusEventHandler>(
+                    options => options.UseTransport("bus").ConsumerGroup("billing"));
+                link.AddEventHandler<BusEvent, BusEventHandler>(
+                    options => options.UseTransport("bus").ConsumerGroup("shipping"));
+            });
+        await using var publisher = await BusHost.StartAsync(
+            topology.CreateClientTransport(),
+            link => link.AddEventPublisher<BusEvent>(options => options.UseTransport("bus")));
+        await Task.Delay(TimeSpan.FromMilliseconds(500));
+
+        await publisher.Get<IEventPublisher<BusEvent>>().PublishAsync(new BusEvent { Id = "both" });
+
+        await EventuallyAsync(
+            () => consumer.Probe.AttemptsFor("both") == 2,
+            "each group should receive the event");
+        await Task.Delay(TimeSpan.FromMilliseconds(500));
+        Assert.Equal(2, consumer.Probe.AttemptsFor("both"));
+    }
+
+    [SkippableFact]
     public async Task Transient_event_failure_is_retried_until_success()
     {
         await using var topology = CreateTopology(new BusTopologySettings());
