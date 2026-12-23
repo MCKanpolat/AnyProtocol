@@ -41,7 +41,8 @@ public sealed class MessageDispatcher
         IMessageEnvelopeFactory? envelopeFactory = null,
         ILogWriterFactory? logWriterFactory = null,
         LargePayloadMaterializer? payloadMaterializer = null,
-        LargePayloadOffloader? payloadOffloader = null)
+        LargePayloadOffloader? payloadOffloader = null,
+        TimeSpan deadlineTolerance = default)
     {
         ArgumentNullException.ThrowIfNull(resolverFactory);
         ArgumentNullException.ThrowIfNull(serializer);
@@ -61,19 +62,24 @@ public sealed class MessageDispatcher
         _oneWayDelivery = new OneWayDeliveryExecutor(
             _faultMessageSender,
             logWriterFactory ?? NullLogWriterFactory.Instance);
+        var deadlines = new DeadlineCancellationFactory(
+            messageEnvelopeFactory,
+            deadlineTolerance,
+            logWriterFactory ?? NullLogWriterFactory.Instance);
         _requestDispatcher = new RequestMessageDispatcher(
             resolverFactory,
             serializer,
             configuredFilters,
             handlerInvoker,
             replyMessageSender,
-            _faultMessageSender);
+            _faultMessageSender,
+            deadlines);
         _streamDispatcher = new StreamMessageDispatcher(
             resolverFactory,
             serializer,
             messageEnvelopeFactory,
             configuredFilters,
-            new DeadlineCancellationFactory(messageEnvelopeFactory),
+            deadlines,
             handlerInvoker,
             _faultMessageSender);
         _eventDispatcher = new EventMessageDispatcher(

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AnyProtocol.Abstraction;
 
 namespace AnyProtocol;
@@ -122,6 +123,7 @@ public sealed class RetryFilter : IMessageFilter
             totalCancellation.CancelAfter(maxTotalTime);
         }
 
+        var started = Stopwatch.GetTimestamp();
         try
         {
             for (var attempt = 1; ; attempt++)
@@ -138,7 +140,8 @@ public sealed class RetryFilter : IMessageFilter
                 }
                 catch (Exception exception) when (
                     attempt < _options.MaxAttempts &&
-                    IsRetryable(exception))
+                    IsRetryable(exception) &&
+                    !OutlastsBudget(exception, started))
                 {
                     AnyProtocolDiagnostics.RecordRetry(context);
                     var delay = BackoffDelay.Compute(
@@ -146,6 +149,12 @@ public sealed class RetryFilter : IMessageFilter
                         _options.InitialDelay,
                         _options.MaxDelay,
                         _options.JitterFactor);
+                    if (exception is AnyProtocolFaultException { RetryAfter: { } retryAfter } &&
+                        retryAfter > delay)
+                    {
+                        delay = retryAfter;
+                    }
+
                     if (delay > TimeSpan.Zero)
                     {
                         try
@@ -173,6 +182,12 @@ public sealed class RetryFilter : IMessageFilter
                 $"Retry operation exceeded the total time limit of {_options.MaxTotalTime}.");
         }
     }
+
+    // Waiting longer than the caller has left would only replace the fault with a timeout.
+    private bool OutlastsBudget(Exception exception, long started)
+        => exception is AnyProtocolFaultException { RetryAfter: { } retryAfter } &&
+           _options.MaxTotalTime is { } budget &&
+           retryAfter >= budget - Stopwatch.GetElapsedTime(started);
 
     private static bool IsRetryable(Exception exception)
         => exception is TimeoutException or IOException ||

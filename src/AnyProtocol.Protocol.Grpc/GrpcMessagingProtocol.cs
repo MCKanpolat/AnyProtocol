@@ -150,9 +150,7 @@ public sealed class GrpcMessagingProtocol :
         }
         catch (RpcException exception)
         {
-            throw new IOException(
-                $"gRPC request failed with status '{exception.StatusCode}': {exception.Status.Detail}",
-                exception);
+            throw ToFailure(exception, "request");
         }
     }
 
@@ -213,10 +211,7 @@ public sealed class GrpcMessagingProtocol :
 
                 if (error is RpcException rpcError)
                 {
-                    throw new IOException(
-                        $"gRPC stream failed with status '{rpcError.StatusCode}': " +
-                        rpcError.Status.Detail,
-                        rpcError);
+                    throw ToFailure(rpcError, "stream");
                 }
 
                 if (!hasNext)
@@ -282,6 +277,23 @@ public sealed class GrpcMessagingProtocol :
         {
             return TransportReadinessResult.NotReady("The gRPC channel could not connect.");
         }
+    }
+
+    // Only statuses that another attempt can change become exceptions that are retried.
+    private static Exception ToFailure(RpcException exception, string operation)
+    {
+        var message = $"gRPC {operation} failed with status '{exception.StatusCode}'.";
+        return exception.StatusCode switch
+        {
+            StatusCode.DeadlineExceeded => new TimeoutException(message, exception),
+            StatusCode.Unavailable or StatusCode.ResourceExhausted or StatusCode.Aborted =>
+                new IOException($"{message} {exception.Status.Detail}", exception),
+            _ => new AnyProtocolFaultException(
+                new FaultMessage(
+                    $"grpc_{exception.StatusCode.ToString().ToLowerInvariant()}",
+                    message),
+                exception)
+        };
     }
 
     private static CallOptions CreateCallOptions(

@@ -17,6 +17,7 @@ internal sealed class RequestMessageDispatcher
     private readonly HandlerInvoker _handlerInvoker;
     private readonly ReplyMessageSender _replyMessageSender;
     private readonly FaultMessageSender _faultMessageSender;
+    private readonly DeadlineCancellationFactory _deadlines;
     private readonly MessageFilterDelegate _pipeline;
     private readonly MessageFilterDelegate _invokePipeline;
 
@@ -26,8 +27,10 @@ internal sealed class RequestMessageDispatcher
         IEnumerable<IMessageFilter> filters,
         HandlerInvoker handlerInvoker,
         ReplyMessageSender replyMessageSender,
-        FaultMessageSender faultMessageSender)
+        FaultMessageSender faultMessageSender,
+        DeadlineCancellationFactory deadlines)
     {
+        _deadlines = deadlines ?? throw new ArgumentNullException(nameof(deadlines));
         _resolverFactory = resolverFactory ?? throw new ArgumentNullException(nameof(resolverFactory));
         _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
         _handlerInvoker = handlerInvoker ?? throw new ArgumentNullException(nameof(handlerInvoker));
@@ -66,6 +69,10 @@ internal sealed class RequestMessageDispatcher
         {
             throw;
         }
+        catch (AbandonedRequestException) when (transport is ISubscriptionTransport)
+        {
+            // The caller gave up. A late reply could only be taken for the answer of a newer attempt.
+        }
         catch (Exception exception)
         {
             await _faultMessageSender.SendAsync(envelope, method, transport, exception, cancellationToken)
@@ -75,6 +82,46 @@ internal sealed class RequestMessageDispatcher
 
     /// <summary>Runs the pipeline and the handler once; failures reach the caller.</summary>
     public async ValueTask HandleAsync(
+        ServerRegistration registration,
+        ContractMethodDescriptor method,
+        TransportEnvelope envelope,
+        IMessagingProtocol transport,
+        CancellationToken draining,
+        CancellationToken cancellationToken,
+        ProtocolKey? protocol)
+    {
+        // Only a request has a caller that gives up. A one-way message is durable work that stays
+        // valid however long it was queued.
+        var isRequest = envelope.Headers.Get(HeaderNames.MessageType, MessageType.Request) ==
+                        MessageType.Request;
+        if (isRequest &&
+            _deadlines.RejectExpired(envelope, method, protocol?.Value ?? registration.TransportName)
+                is { } expired)
+        {
+            throw expired;
+        }
+
+        using var deadline = isRequest ? _deadlines.Create(envelope, cancellationToken) : null;
+        try
+        {
+            await ExecuteAsync(
+                    registration,
+                    method,
+                    envelope,
+                    transport,
+                    draining,
+                    deadline?.Token ?? cancellationToken,
+                    protocol)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (
+            deadline?.IsCancellationRequested == true && !cancellationToken.IsCancellationRequested)
+        {
+            throw _deadlines.Abandon(method, protocol?.Value ?? registration.TransportName);
+        }
+    }
+
+    private async ValueTask ExecuteAsync(
         ServerRegistration registration,
         ContractMethodDescriptor method,
         TransportEnvelope envelope,

@@ -37,6 +37,8 @@ The configuration section overrides only protocol selections; serializers, trans
 | `EventOptionsBuilder.UseProtocol` | `ProtocolKey.Default` |
 | Client timeout | 30 seconds |
 | Client maximum attempts | 1 |
+| Client attempt timeout | the timeout; the timeout divided by the attempts for a retried method |
+| Deadline tolerance | 1 second |
 | Event channel | `anyprotocol.event.{event-type-in-kebab-case}` |
 | Event consumer group | `null` |
 | Required ordering | `TransportOrdering.None` |
@@ -254,9 +256,34 @@ link.AddClientFilter(new RetryFilter(new RetryOptions
 }));
 ```
 
-`RetryOptions` defaults are one attempt, 100 ms initial delay, 5 s maximum delay, 0.2 jitter, and no total-time limit. The filter retries only methods marked `[Idempotent]`, and only `TimeoutException`, `IOException`, or `AnyProtocolFaultException` whose fault has `Retryable = true`. The attribute does not store idempotency keys or deduplicate delivery.
+## Timeouts, retries, and deadlines
+
+```csharp
+link.AddClient<IOrders>(client => client
+    .UseProtocol(ProtocolKey.RabbitMq)
+    .WithTimeout(TimeSpan.FromSeconds(30))      // the whole call
+    .WithRetry(3)                               // only [Idempotent] methods
+    .WithAttemptTimeout(TimeSpan.FromSeconds(5)));
+```
+
+- `WithTimeout` is the budget of the whole call, retries included.
+- `WithAttemptTimeout` limits one attempt. When unset, a retried method gets the budget divided by
+  the number of attempts, so an attempt that times out can be tried again.
+- A timeout, a connection failure, and a fault with `Retryable = true` are retried. REST 408, 429,
+  502, 503, and 504 responses are retryable, and a `Retry-After` header delays the next attempt. A
+  `Retry-After` longer than the remaining budget fails the call at once. gRPC `Unavailable`,
+  `DeadlineExceeded`, `ResourceExhausted`, and `Aborted` are retried; other statuses surface as
+  `AnyProtocolFaultException` with a `grpc_` code.
+- `RetryOptions` of a hand-built `RetryFilter` default to one attempt, 100 ms initial delay, 5 s
+  maximum delay, 0.2 jitter, and no total-time limit. The attribute does not store idempotency keys
+  or deduplicate delivery.
 
 These settings belong to the client. A server never retries a request; it answers with a fault.
+
+Each attempt carries its deadline in `cl-deadline`. A server does not execute a request that is past
+it, cancels a handler whose deadline passes, and counts both in `anyprotocol.messaging.expired`.
+One-way messages ignore the deadline: they are durable work, however long they were queued.
+`link.UseDeadlineTolerance` (default 1 second) covers clock differences between hosts.
 
 ## Delivery policy of one-way messages
 

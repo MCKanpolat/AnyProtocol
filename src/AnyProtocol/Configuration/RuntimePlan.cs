@@ -43,6 +43,9 @@ public sealed class RuntimePlan
         LargePayloadOffload = largePayloadOffload;
     }
 
+    /// <summary>Gets how far past its deadline a request is still accepted.</summary>
+    public TimeSpan DeadlineTolerance { get; internal init; }
+
     /// <summary>Gets the serializer selected during composition.</summary>
     public IMessageSerializer Serializer { get; }
 

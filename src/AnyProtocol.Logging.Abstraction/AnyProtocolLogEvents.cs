@@ -25,6 +25,8 @@ public static class AnyProtocolLogEvents
     /// The operation cancelled value.
     /// </summary>
     public const int OperationCancelled = 1201;
+    /// <summary>A request past its deadline was not executed.</summary>
+    public const int RequestExpired = 1202;
     /// <summary>
     /// The operation faulted value.
     /// </summary>

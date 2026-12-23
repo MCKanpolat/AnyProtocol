@@ -63,6 +63,17 @@ internal sealed class StreamMessageDispatcher
         }
 
         var protocolName = protocol?.Value ?? registration.TransportName;
+        if (_deadlineCancellationFactory.RejectExpired(envelope, method, protocolName) is { } expired)
+        {
+            yield return await _faultMessageSender.CreateStreamFaultAsync(
+                    envelope,
+                    method,
+                    expired,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            yield break;
+        }
+
         using var deadlineSource = _deadlineCancellationFactory.Create(envelope, cancellationToken);
         var dispatchCancellationToken = deadlineSource?.Token ?? cancellationToken;
         await using var scope = _resolverFactory.CreateAsyncScope();

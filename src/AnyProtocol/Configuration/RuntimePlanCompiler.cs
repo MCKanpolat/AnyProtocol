@@ -83,7 +83,10 @@ internal sealed class RuntimePlanCompiler(ContractDescriptorFactory descriptorFa
                     definition.LargePayloadOffload.StoreName!,
                     definition.LargePayloadOffload.MaxInlinePayloadBytes,
                     definition.LargePayloadOffload.MaxStoredPayloadBytes,
-                    definition.LargePayloadOffload.TimeToLive));
+                    definition.LargePayloadOffload.TimeToLive))
+        {
+            DeadlineTolerance = definition.DeadlineTolerance
+        };
     }
 
     private static ClientRegistration Snapshot(ClientRegistration registration)
@@ -94,7 +97,8 @@ internal sealed class RuntimePlanCompiler(ContractDescriptorFactory descriptorFa
             registration.MaxRetryAttempts)
         {
             ConfigurationKey = registration.ConfigurationKey,
-            RequiredOrdering = registration.RequiredOrdering
+            RequiredOrdering = registration.RequiredOrdering,
+            AttemptTimeout = registration.AttemptTimeout
         };
 
     private static ServerRegistration Snapshot(ServerRegistration registration)

@@ -141,7 +141,7 @@ public sealed class MultiProtocolIntegrationTests
             new CreateOrderRequest("grpc-listener", 84m), CancellationToken.None);
 
         Assert.Equal("grpc-listener", created.CustomerId);
-        var exception = await Assert.ThrowsAsync<IOException>(
+        var exception = await Assert.ThrowsAsync<AnyProtocolFaultException>(
             async () => await wrongPortGrpc.GetRequiredService<IOrderService>().CreateAsync(
                 new CreateOrderRequest("wrong-grpc-listener", 84m), CancellationToken.None));
 

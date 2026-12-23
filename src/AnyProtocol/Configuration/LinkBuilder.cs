@@ -34,6 +34,17 @@ public sealed class LinkBuilder
         return this;
     }
 
+    /// <summary>
+    /// Sets how far past its deadline a request is still accepted, to cover clock differences
+    /// between hosts. The default is one second.
+    /// </summary>
+    public LinkBuilder UseDeadlineTolerance(TimeSpan tolerance)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(tolerance, TimeSpan.Zero);
+        _definition.DeadlineTolerance = tolerance;
+        return this;
+    }
+
     /// <summary>Registers a named messaging transport.</summary>
     public LinkBuilder AddTransport(ProtocolKey protocol, IMessagingProtocol transport)
     {
@@ -88,7 +99,8 @@ public sealed class LinkBuilder
                 options.MaxRetryAttempts)
             {
                 ConfigurationKey = configurationKey,
-                RequiredOrdering = options.RequiredOrdering
+                RequiredOrdering = options.RequiredOrdering,
+                AttemptTimeout = options.AttemptTimeout
             });
         return this;
     }
@@ -301,6 +313,21 @@ public sealed class ClientOptionsBuilder
     internal TimeSpan Timeout { get; private set; } = TimeSpan.FromSeconds(30);
 
     internal int MaxRetryAttempts { get; private set; } = 1;
+
+    internal TimeSpan? AttemptTimeout { get; private set; }
+
+    /// <summary>
+    /// Limits each attempt of a request. <see cref="WithTimeout"/> stays the budget of the whole
+    /// call. When unset, a retried method gets the budget divided by the number of attempts.
+    /// </summary>
+    /// <param name="timeout">The maximum time allowed for one attempt.</param>
+    /// <returns>This builder.</returns>
+    public ClientOptionsBuilder WithAttemptTimeout(TimeSpan timeout)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
+        AttemptTimeout = timeout;
+        return this;
+    }
 
     internal TransportOrdering RequiredOrdering { get; private set; }
 

@@ -16,6 +16,20 @@ public class AnyProtocolFaultException : Exception
     }
 
     /// <summary>
+    /// Initializes a new instance of the AnyProtocolFaultException class.
+    /// </summary>
+    /// <param name="fault">The fault.</param>
+    /// <param name="innerException">The local cause of the fault.</param>
+    public AnyProtocolFaultException(FaultMessage fault, Exception innerException)
+        : base(fault.Message, innerException)
+    {
+        Fault = fault;
+    }
+
+    /// <summary>Gets the wait the server asked for before the next attempt, when it asked.</summary>
+    public TimeSpan? RetryAfter { get; init; }
+
+    /// <summary>
     /// Gets the fault.
     /// </summary>
     /// <value>The fault.</value>

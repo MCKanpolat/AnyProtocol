@@ -81,6 +81,8 @@ public static class HeaderNames
     /// The deadline value.
     /// </summary>
     public const string Deadline = "cl-deadline";
+    /// <summary>The wait in milliseconds a server asked for before the next attempt.</summary>
+    public const string RetryAfter = "cl-retry-after";
     /// <summary>The payload delivery mode.</summary>
     public const string PayloadMode = "cl-payload-mode";
     /// <summary>The logical payload-store name.</summary>
