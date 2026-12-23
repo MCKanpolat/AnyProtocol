@@ -29,7 +29,7 @@ public sealed class StreamEngine : IAsyncDisposable
     private readonly ConcurrentDictionary<string, Channel<TransportEnvelope>> _pending = new();
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
-    private readonly string _replyChannel = $"_anyprotocol.stream.{Guid.NewGuid():N}";
+    private readonly string _replyChannel = $"{ReservedChannels.StreamPrefix}{Guid.NewGuid():N}";
     private ITransportSubscription? _replySubscription;
     private int _state;
 

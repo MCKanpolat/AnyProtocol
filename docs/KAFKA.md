@@ -17,8 +17,7 @@ builder.Services.AddAnyProtocol(link => link
     .AddKafka(new KafkaProtocolOptions
     {
         BootstrapServers = "localhost:9092",
-        TopicPrefix = "orders",
-        AutoCreateTopics = false
+        TopicPrefix = "orders"
     })
     .AddClient<IOrders>(client => client.UseProtocol(ProtocolKey.Kafka))
     .AddServer<IOrders, Orders>(server => server.UseProtocols(ProtocolKey.Kafka)));
@@ -32,7 +31,7 @@ Use broker addresses reachable from the workload network, not container-local `l
 |---|---|
 | `BootstrapServers` | Required |
 | `TopicPrefix` | `null` |
-| `AutoCreateTopics` | `true` |
+| `AutoCreateTopics` | `true`; see [Reply and stream topics](#reply-and-stream-topics) before turning it off |
 | `TopicPartitions` | `3` |
 | `TopicReplicationFactor` | `1` |
 | `ReplyTopicRetention` | 5 minutes |
@@ -60,7 +59,22 @@ A handler may run longer than `max.poll.interval.ms`: after 500 ms the consumer 
 - At-least-once delivery and durable topics.
 - Ordering is per partition; use `[PartitionKey]` when partition ordering matters.
 - Publish/subscribe, competing consumers, and backpressure are supported.
-- Request/reply and streaming use `_anyprotocol.reply.*` topic emulation.
 - Handler re-execution remains possible; make handlers idempotent.
+
+## Consumer groups
+
+Instances that share a consumer group divide the messages between them, and a new group starts with the oldest retained message. A subscription without a group is a broadcast: every instance receives what is published while it listens, starting at the end of the topic, so a restart does not replay history. It logs `UngroupedSubscription` when it starts. Give a subscription a group if it must not miss messages published while it was down.
+
+## Reply and stream topics
+
+Request/reply and streaming are emulated with topics that are private to one client instance: `{prefix}._anyprotocol.reply.{id}` and `{prefix}._anyprotocol.stream.{id}`. They have one partition and the `ReplyTopicRetention` retention, only the client creates them, and it deletes them when it stops. Deleting needs the `Delete` permission on the prefix; without it the client logs `TransportCleanupFailed`.
+
+Because the names are new on every start, they cannot be provisioned beforehand. With `AutoCreateTopics = false` the broker must create topics on demand (`auto.create.topics.enable=true`); otherwise the first request fails with an `InvalidOperationException` that says so.
+
+A client that crashes leaves its topics behind, and a reply that arrives after its client stopped can recreate one on a broker that creates topics on demand. Records expire with the retention, the empty topic stays. Remove leftovers while no client is running, because the pattern also matches the topics of live ones:
+
+```shell
+kafka-topics --bootstrap-server broker:9092 --delete --topic '.*_anyprotocol\.(reply|stream)\..*'
+```
 
 See [Deployment](DEPLOYMENT.md) for broker networking and [Transport semantics](TRANSPORT_SEMANTICS.md) for the full guarantee matrix.

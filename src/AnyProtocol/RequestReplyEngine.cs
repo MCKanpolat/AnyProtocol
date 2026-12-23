@@ -22,7 +22,7 @@ public sealed class RequestReplyEngine : IAsyncDisposable
     private readonly IMessagingProtocol _transport;
     private readonly IMessageEnvelopeFactory _envelopeFactory;
     private readonly CancellationTokenSource _lifetime = new();
-    private readonly string _replyChannel = $"_anyprotocol.reply.{Guid.NewGuid():N}";
+    private readonly string _replyChannel = $"{ReservedChannels.ReplyPrefix}{Guid.NewGuid():N}";
     private readonly ReplyInbox _replyInbox;
     private int _state;
 
