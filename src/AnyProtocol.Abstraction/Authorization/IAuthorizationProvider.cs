@@ -5,6 +5,6 @@ public interface IAuthorizationProvider
 {
     /// <summary>Returns whether the current caller has every required permission.</summary>
     ValueTask<bool> CheckPermissionsAsync(
-        IEnumerable<string> permissions,
+        AuthorizationContext context,
         CancellationToken cancellationToken = default);
 }

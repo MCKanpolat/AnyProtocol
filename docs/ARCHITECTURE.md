@@ -46,8 +46,9 @@ Adapters that depend on .NET 10 hosting or third-party runtime surfaces continue
 
 ## Cross-cutting guarantees
 
-- Protected server methods cannot start without both `AuthorizationFilter` and an
-  `IAuthorizationProvider`.
+- Protected server methods cannot start without an `IAuthorizationProvider`. A request is
+  authorized first, then its stored payload is loaded and its body deserialized, and only then do
+  application filters and the handler run.
 - `InboxDeduplicationFilter` acquires a provider-neutral lease, renews it while the handler runs,
   completes it only after handler success, and releases it after failure. A delivery whose message is
   leased elsewhere waits instead of acknowledging. In-memory and Redis providers implement the same

@@ -79,7 +79,7 @@ Stable failure codes are:
 | `payload_store_unavailable` | Temporary provider failure | Yes |
 | `payload_integrity_failed` | Length, digest, or provider record mismatch | No |
 | `payload_id_conflict` | Same message ID, different content | No |
-| `payload_store_not_configured` | Receiver lacks the named provider | No |
+| `payload_store_not_configured` | Receiver lacks the named provider or has not enabled offload | No |
 | `payload_reference_invalid` | Required reference metadata is malformed | No |
 | `payload_too_large` | Per-message or total-stream bound exceeded | No |
 
@@ -92,8 +92,13 @@ Stable failure codes are:
 - Restrict Redis with network isolation, TLS where available, ACLs, and least-privilege credentials.
 - Never put connection strings or endpoints into headers. The Redis provider hashes message IDs in
   physical keys and does not log bodies, credentials, or full locators.
-- Authorization is evaluated after hydration through the normal server pipeline. Length and
-  SHA-256 are verified before deserialization.
+- A protected operation is authorized before its stored body is loaded. Length and SHA-256 are
+  verified before deserialization.
+- The `cl-payload-*` headers come from the sender. A host without `UseLargePayloadOffload` rejects
+  every stored reference with `payload_store_not_configured`, so every host that receives stored
+  bodies, including a client receiving large replies, has to enable the policy. A REST or gRPC
+  endpoint open to untrusted callers should not be on a host that does, or should drop those
+  headers at the gateway.
 
 The current serializer and store contracts use `ReadOnlyMemory<byte>`, so a complete serialized
 body is resident in memory at sender and receiver. Offload reduces broker load; it is not unbounded

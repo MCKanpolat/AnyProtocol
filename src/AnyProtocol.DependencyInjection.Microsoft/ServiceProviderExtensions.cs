@@ -72,7 +72,8 @@ public static class ServiceProviderExtensions
         services.AddSingleton(
             provider => new LargePayloadMaterializer(
                 provider.GetRequiredService<LargePayloadStoreRegistry>(),
-                provider.GetRequiredService<IDateTimeProvider>()));
+                provider.GetRequiredService<IDateTimeProvider>(),
+                runtimePlan.LargePayloadOffload));
         services.AddSingleton(
             new TransportRegistry(runtimePlan.RegisteredTransports));
         services.TryAddSingleton<ProtocolExposureRegistry>();

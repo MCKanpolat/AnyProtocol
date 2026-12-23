@@ -59,6 +59,11 @@
           "Microsoft.TestPlatform.ObjectModel": "18.11.1"
         }
       },
+      "Validation": {
+        "type": "Transitive",
+        "resolved": "2.6.68",
+        "contentHash": "5mZ+aXsYQnr3Wxz5O2tmbgPaa5kn9R+ZlfnPyGBogXI2sh4uTiHtvU++N4bURtn9vmDYIu2Zu323K9hFz9poXQ=="
+      },
       "xunit.abstractions": {
         "type": "Transitive",
         "resolved": "2.0.3",
@@ -115,6 +120,17 @@
       },
       "anyprotocol.abstraction": {
         "type": "Project"
+      },
+      "anyprotocol.conformance": {
+        "type": "Project",
+        "dependencies": {
+          "AnyProtocol": "[1.0.0, )",
+          "AnyProtocol.DependencyInjection.Microsoft": "[1.0.0, )",
+          "AnyProtocol.Protocol.Abstraction": "[1.0.0, )",
+          "AnyProtocol.Serializer.TextJson": "[1.0.0, )",
+          "Xunit.SkippableFact": "[1.5.85, )",
+          "xunit": "[2.9.3, )"
+        }
       },
       "anyprotocol.dependencyinjection.abstraction": {
         "type": "Project"
@@ -185,6 +201,16 @@
         "requested": "[8.4.2, )",
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
+      },
+      "Xunit.SkippableFact": {
+        "type": "CentralTransitive",
+        "requested": "[1.5.85, )",
+        "resolved": "1.5.85",
+        "contentHash": "zI3QsePulfENNjZC+POQYtqt/9HkUfe6qq+waSJ1xGVMU9v8LyWbr695IRAgg+UYDkPUgGnBjyULIVQ9Qdpgsg==",
+        "dependencies": {
+          "Validation": "2.6.68",
+          "xunit.extensibility.execution": "2.4.0"
+        }
       }
     }
   }

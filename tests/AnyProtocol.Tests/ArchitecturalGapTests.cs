@@ -14,21 +14,9 @@ namespace AnyProtocol.Tests;
 public sealed class ArchitecturalGapTests
 {
     [Fact]
-    public async Task Protected_routes_fail_startup_without_authorization_filter()
-    {
-        await using var provider = CreateProtectedProvider(addFilter: false, addProvider: true);
-
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => GetAuthorizationValidator(provider).StartAsync(CancellationToken.None));
-
-        Assert.Contains(nameof(AuthorizationFilter), exception.Message);
-        Assert.Contains(nameof(IProtectedService.ReadAsync), exception.Message);
-    }
-
-    [Fact]
     public async Task Protected_routes_fail_startup_without_authorization_provider()
     {
-        await using var provider = CreateProtectedProvider(addFilter: true, addProvider: false);
+        await using var provider = CreateProtectedProvider(addProvider: false);
 
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(
             () => GetAuthorizationValidator(provider).StartAsync(CancellationToken.None));
@@ -40,7 +28,7 @@ public sealed class ArchitecturalGapTests
     [Fact]
     public async Task Protected_routes_accept_complete_authorization_configuration()
     {
-        await using var provider = CreateProtectedProvider(addFilter: true, addProvider: true);
+        await using var provider = CreateProtectedProvider(addProvider: true);
 
         await GetAuthorizationValidator(provider).StartAsync(CancellationToken.None);
     }
@@ -198,7 +186,7 @@ public sealed class ArchitecturalGapTests
         Assert.Equal(2, invocations);
     }
 
-    private static ServiceProvider CreateProtectedProvider(bool addFilter, bool addProvider)
+    private static ServiceProvider CreateProtectedProvider(bool addProvider)
     {
         var services = new ServiceCollection();
         if (addProvider)
@@ -213,10 +201,6 @@ public sealed class ArchitecturalGapTests
                     .AddTransport("memory", new InMemoryMessagingProtocol())
                     .AddServer<IProtectedService, ProtectedService>(
                         server => server.UseTransport("memory"));
-                if (addFilter)
-                {
-                    link.AddServerFilter(new AuthorizationFilter());
-                }
             });
         return services.BuildServiceProvider();
     }
@@ -264,7 +248,7 @@ public sealed class ArchitecturalGapTests
     private sealed class AllowAuthorizationProvider : IAuthorizationProvider
     {
         public ValueTask<bool> CheckPermissionsAsync(
-            IEnumerable<string> permissions,
+            AuthorizationContext context,
             CancellationToken cancellationToken = default)
             => ValueTask.FromResult(true);
     }

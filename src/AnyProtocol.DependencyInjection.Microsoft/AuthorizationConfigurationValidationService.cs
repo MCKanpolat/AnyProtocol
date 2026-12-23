@@ -23,13 +23,6 @@ internal sealed class AuthorizationConfigurationValidationService(
             ", ",
             protectedRoutes.Select(
                 static route => $"'{route.Method.ContractName}.{route.Method.MethodName}'"));
-        if (!runtimePlan.RegisteredServerFilters.Any(static filter => filter is AuthorizationFilter))
-        {
-            throw new InvalidOperationException(
-                $"Protected AnyProtocol routes {routeNames} require AuthorizationFilter. " +
-                "Register it with LinkBuilder.AddServerFilter(new AuthorizationFilter()).");
-        }
-
         if (!serviceProviderIsService.IsService(typeof(IAuthorizationProvider)))
         {
             throw new InvalidOperationException(

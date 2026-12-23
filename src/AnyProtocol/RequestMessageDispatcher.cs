@@ -2,8 +2,6 @@ using AnyProtocol.Abstraction;
 using AnyProtocol.Configuration;
 using AnyProtocol.DependencyInjection.Abstraction;
 using AnyProtocol.Protocol.Abstraction;
-using AnyProtocol.Serializer.Abstraction;
-using AnyProtocol.Serializer.Abstraction.Exceptions;
 
 namespace AnyProtocol;
 
@@ -13,7 +11,6 @@ namespace AnyProtocol;
 internal sealed class RequestMessageDispatcher
 {
     private readonly IDependencyResolverFactory _resolverFactory;
-    private readonly IMessageSerializer _serializer;
     private readonly HandlerInvoker _handlerInvoker;
     private readonly ReplyMessageSender _replyMessageSender;
     private readonly FaultMessageSender _faultMessageSender;
@@ -23,7 +20,7 @@ internal sealed class RequestMessageDispatcher
 
     public RequestMessageDispatcher(
         IDependencyResolverFactory resolverFactory,
-        IMessageSerializer serializer,
+        InboundPreparationFilter preparation,
         IEnumerable<IMessageFilter> filters,
         HandlerInvoker handlerInvoker,
         ReplyMessageSender replyMessageSender,
@@ -32,17 +29,17 @@ internal sealed class RequestMessageDispatcher
     {
         _deadlines = deadlines ?? throw new ArgumentNullException(nameof(deadlines));
         _resolverFactory = resolverFactory ?? throw new ArgumentNullException(nameof(resolverFactory));
-        _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
+        ArgumentNullException.ThrowIfNull(preparation);
         _handlerInvoker = handlerInvoker ?? throw new ArgumentNullException(nameof(handlerInvoker));
         _replyMessageSender = replyMessageSender ??
                               throw new ArgumentNullException(nameof(replyMessageSender));
         _faultMessageSender = faultMessageSender ??
                               throw new ArgumentNullException(nameof(faultMessageSender));
         _pipeline = PipelineBuilder.Build(
-            ObservabilityFilters.AddDefaults(filters),
+            ObservabilityFilters.AddDefaults(filters, preparation),
             InvokeAndReplyAsync);
         _invokePipeline = PipelineBuilder.Build(
-            ObservabilityFilters.AddDefaults(filters),
+            ObservabilityFilters.AddDefaults(filters, preparation),
             InvokeHandlerAsync);
     }
 
@@ -127,12 +124,6 @@ internal sealed class RequestMessageDispatcher
         ProtocolKey? protocol)
     {
         await using var scope = _resolverFactory.CreateAsyncScope();
-        object request = method.RequestType == typeof(EmptyRequest)
-            ? EmptyRequest.Instance
-            : await _serializer.DeserializeAsync(method.RequestType, envelope.Body, cancellationToken)
-                  .ConfigureAwait(false) ??
-              throw new SerializationFailedException(
-                  $"Request body for '{method.ContractName}.{method.MethodName}' was null.");
         var context = new MessageContext(
             envelope.Headers,
             envelope.Body,
@@ -141,7 +132,6 @@ internal sealed class RequestMessageDispatcher
             MessageDirection.Inbound,
             cancellationToken)
         {
-            Message = request,
             Method = method,
             Invocation = new MessageInvocation(
                 cancellationToken,
@@ -168,12 +158,6 @@ internal sealed class RequestMessageDispatcher
         try
         {
             await using var scope = _resolverFactory.CreateAsyncScope();
-            object request = method.RequestType == typeof(EmptyRequest)
-                ? EmptyRequest.Instance
-                : await _serializer.DeserializeAsync(method.RequestType, envelope.Body, cancellationToken)
-                      .ConfigureAwait(false) ??
-                  throw new InvalidOperationException(
-                      $"Request body for '{method.ContractName}.{method.MethodName}' was null.");
             var context = new MessageContext(
                 envelope.Headers,
                 envelope.Body,
@@ -182,7 +166,6 @@ internal sealed class RequestMessageDispatcher
                 MessageDirection.Inbound,
                 cancellationToken)
             {
-                Message = request,
                 Method = method,
                 Invocation = new MessageInvocation(
                     cancellationToken,

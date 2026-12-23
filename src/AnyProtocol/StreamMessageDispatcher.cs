@@ -28,8 +28,10 @@ internal sealed class StreamMessageDispatcher
         IEnumerable<IMessageFilter> filters,
         DeadlineCancellationFactory deadlineCancellationFactory,
         HandlerInvoker handlerInvoker,
-        FaultMessageSender faultMessageSender)
+        FaultMessageSender faultMessageSender,
+        InboundPreparationFilter preparation)
     {
+        ArgumentNullException.ThrowIfNull(preparation);
         _resolverFactory = resolverFactory ?? throw new ArgumentNullException(nameof(resolverFactory));
         _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
         _envelopeFactory = envelopeFactory ?? throw new ArgumentNullException(nameof(envelopeFactory));
@@ -39,7 +41,7 @@ internal sealed class StreamMessageDispatcher
         _faultMessageSender = faultMessageSender ??
                               throw new ArgumentNullException(nameof(faultMessageSender));
         _pipeline = PipelineBuilder.Build(
-            ObservabilityFilters.AddDefaults(filters),
+            ObservabilityFilters.AddDefaults(filters, preparation),
             _handlerInvoker.InvokeAsync);
     }
 
@@ -77,15 +79,6 @@ internal sealed class StreamMessageDispatcher
         using var deadlineSource = _deadlineCancellationFactory.Create(envelope, cancellationToken);
         var dispatchCancellationToken = deadlineSource?.Token ?? cancellationToken;
         await using var scope = _resolverFactory.CreateAsyncScope();
-        object request = method.RequestType == typeof(EmptyRequest)
-            ? EmptyRequest.Instance
-            : await _serializer.DeserializeAsync(
-                    method.RequestType,
-                    envelope.Body,
-                    dispatchCancellationToken)
-                  .ConfigureAwait(false) ??
-              throw new InvalidOperationException(
-                  $"Request body for '{method.ContractName}.{method.MethodName}' was null.");
         var context = new MessageContext(
             envelope.Headers,
             envelope.Body,
@@ -94,7 +87,6 @@ internal sealed class StreamMessageDispatcher
             MessageDirection.Inbound,
             dispatchCancellationToken)
         {
-            Message = request,
             Method = method,
             Invocation = new MessageInvocation(
                 dispatchCancellationToken,
