@@ -323,9 +323,7 @@ public sealed class AnyProtocolClientInvoker : IClientInvoker, IAsyncDisposable
 
     private async ValueTask InvokeTransportAsync(IMessageContext context)
     {
-        var contractName = context.Headers[HeaderNames.Contract]!;
-        var registration = _registrations.Values.Single(
-            candidate => (candidate.ContractType.FullName ?? candidate.ContractType.Name) == contractName);
+        var registration = GetRegistration(context.Method!.ContractType);
         var transport = _transports.GetRequired(registration.TransportName);
         context.Headers[HeaderNames.Deadline] ??= _envelopeFactory.GetUtcNow()
             .Add(registration.Timeout)

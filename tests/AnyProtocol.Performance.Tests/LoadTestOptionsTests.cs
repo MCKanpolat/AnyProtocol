@@ -40,7 +40,7 @@ public sealed class LoadTestOptionsTests
     }
 
     [Fact]
-    public void Full_matrix_expands_to_eighty_one_exact_scenarios()
+    public void Full_matrix_expands_every_transport_scenario_payload_and_concurrency()
     {
         var options = LoadTestOptions.Parse(
         [
@@ -53,8 +53,8 @@ public sealed class LoadTestOptionsTests
 
         var expanded = options.Expand();
 
-        Assert.Equal(81, expanded.Count);
-        Assert.Equal(81, expanded.Select(item => (item.Transport, item.Scenario, item.PayloadBytes, item.Concurrency)).Distinct().Count());
+        Assert.Equal(135, expanded.Count);
+        Assert.Equal(135, expanded.Select(item => (item.Transport, item.Scenario, item.PayloadBytes, item.Concurrency)).Distinct().Count());
     }
 
     [Fact]

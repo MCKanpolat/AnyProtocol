@@ -18,6 +18,10 @@ public sealed record LoadTestOptions
     public double Threshold { get; init; } = 0.20;
     public bool ConfirmRegressions { get; init; }
 
+    // The "bus-" scenarios go through AddAnyProtocol; the others drive the transport directly.
+    private static readonly string[] Scenarios =
+        ["event", "request-reply", "competing-consumers", "bus-event", "bus-request-reply"];
+
     public void Validate()
     {
         if (Matrix is not null)
@@ -42,9 +46,9 @@ public sealed record LoadTestOptions
             throw new ArgumentException("--transport must be inmemory, rabbitmq, or kafka.");
         }
 
-        if (Matrix is null && Scenario is not ("event" or "request-reply" or "competing-consumers"))
+        if (Matrix is null && !Scenarios.Contains(Scenario))
         {
-            throw new ArgumentException("--scenario must be event, request-reply, or competing-consumers.");
+            throw new ArgumentException($"--scenario must be one of {string.Join(", ", Scenarios)}.");
         }
 
         ValidatePositive(PayloadBytes, "--payload-bytes");
@@ -147,9 +151,9 @@ public sealed record LoadTestOptions
             return [this with { Matrix = null, Transport = "inmemory", Scenario = "request-reply", PayloadBytes = 256, Concurrency = 1 }];
         }
 
-        var expanded = new List<LoadTestOptions>(81);
+        var expanded = new List<LoadTestOptions>(135);
         foreach (var transport in new[] { "inmemory", "rabbitmq", "kafka" })
-        foreach (var scenario in new[] { "event", "request-reply", "competing-consumers" })
+        foreach (var scenario in Scenarios)
         foreach (var payload in new[] { 256, 4096, 65536 })
         foreach (var concurrency in new[] { 1, 8, 32 })
         {

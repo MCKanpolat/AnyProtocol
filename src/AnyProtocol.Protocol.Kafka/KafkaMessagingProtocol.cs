@@ -25,6 +25,7 @@ public sealed class KafkaMessagingProtocol :
 
     // How long a reply topic that only the broker may create is waited for.
     private static readonly TimeSpan ReplyTopicAppearance = TimeSpan.FromSeconds(5);
+    private const int CommitIntervalMilliseconds = 100;
     private readonly KafkaProtocolOptions _options;
 
     internal KafkaProtocolOptions Options => _options;
@@ -491,12 +492,16 @@ public sealed class KafkaMessagingProtocol :
             BootstrapServers = _options.BootstrapServers,
             ClientId = $"{_options.ClientId}-consumer",
             GroupId = group,
-            EnableAutoCommit = false,
-            EnableAutoOffsetStore = false,
+            AutoCommitIntervalMs = CommitIntervalMilliseconds,
             AutoOffsetReset = startAtEnd ? AutoOffsetReset.Latest : AutoOffsetReset.Earliest,
             AllowAutoCreateTopics = _options.AutoCreateTopics
         };
         KafkaProtocolOptionsValidator.ApplyOverrides(config, _options.ConsumerConfig);
+        // Not overridable. An offset is stored only after its message was handled, and the client
+        // commits stored offsets in the background: a commit per message would limit a partition to
+        // one broker round trip per message.
+        config.EnableAutoCommit = true;
+        config.EnableAutoOffsetStore = false;
         return config;
     }
 

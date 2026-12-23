@@ -89,6 +89,6 @@ On shutdown, AnyProtocol cancels and disposes subscriptions before closing the p
 - **No parallelism:** increase `WithConcurrency`, `PrefetchCount`, and worker replicas; one queue still delivers each message to one consumer.
 - **Messages in DLQ:** inspect `cl-dead-letter-source`, `cl-dead-letter-error-type`, and `cl-dead-letter-attempts`; keep body access restricted.
 - **Not ready:** verify URI reachability, TLS trust, virtual-host permissions, exchange policy, and broker health without printing the URI.
-- **Slow confirms:** inspect broker disk alarms, quorum/policy configuration, network latency, and publisher throughput. The current publisher channel intentionally serializes confirmed sends.
+- **Slow confirms:** inspect broker disk alarms, quorum/policy configuration, network latency, and publisher throughput. The current publisher channel intentionally serializes confirmed sends, so one transport instance publishes one message per confirm round trip, however many callers send at once. On a single development machine that was about 3,000 messages per second.
 
 RabbitMQ's AnyProtocol profile is at least once, durable, and ordered per channel only with a single active consumer/handler. Concurrent consumers can complete out of order. Request/reply and streaming are framework emulations, not native capability flags.

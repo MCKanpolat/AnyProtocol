@@ -3,7 +3,7 @@
 Performance validation has two layers:
 
 - `AnyProtocol.Benchmarks` isolates codec, serializer, pipeline, proxy-dispatch, and InMemory costs with BenchmarkDotNet.
-- `AnyProtocol.LoadTests` measures end-to-end event, request/reply, and competing-consumer scenarios for InMemory, RabbitMQ, and Kafka.
+- `AnyProtocol.LoadTests` measures end-to-end scenarios for InMemory, RabbitMQ, and Kafka. `event`, `request-reply`, and `competing-consumers` drive a transport directly and show its cost. `bus-event` and `bus-request-reply` go through `AddAnyProtocol`, with serializer, pipeline, delivery policy, and `WithConcurrency`, and show what an application sees.
 
 Run measurements in Release mode outside a debugger. Broker startup, topology setup, correctness checks, and warm-up are excluded from the measured region.
 
@@ -21,7 +21,7 @@ For the complete broker matrix, start `samples/docker-compose.yml` and run:
 dotnet run --project performance/AnyProtocol.LoadTests -c Release -- --matrix full --rabbitmq-uri amqp://guest:guest@localhost:5672/ --kafka-bootstrap localhost:9092 --operations 10000 --warmup 1000 --baseline performance/baselines/linux-x64.json --threshold 0.20 --confirm-regressions --json artifacts/performance/full.json --markdown artifacts/performance/full.md
 ```
 
-The full matrix contains three transports, three scenarios, payloads of 256/4,096/65,536 bytes, and concurrency levels 1/8/32: 81 results in total.
+The full matrix contains three transports, five scenarios, payloads of 256/4,096/65,536 bytes, and concurrency levels 1/8/32: 135 results in total.
 
 ## Results and regression policy
 

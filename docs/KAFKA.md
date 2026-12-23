@@ -39,13 +39,13 @@ Use broker addresses reachable from the workload network, not container-local `l
 | `DeadLetterEnvelopeFactory` | `DeadLetterEnvelopeFactory` (keeps the body) |
 | `ProducerFlushTimeout` | 10 seconds |
 
-Producer idempotence and `Acks.All` are enabled by default. Consumer auto-commit and auto-offset-store are disabled; offsets are stored after successful handling.
+Producer idempotence and `Acks.All` are enabled by default. An offset is stored only after its message was handled (`enable.auto.offset.store` is `false`), and the client commits stored offsets in the background every 100 ms, before a partition is given up, and on shutdown. A commit per message would limit a partition to one broker round trip per message. A process that is killed reads the messages of its last interval again. `ConsumerConfig` may change `auto.commit.interval.ms`; the two `enable.auto.*` settings are fixed.
 
 A handler that throws leaves the offset uncommitted: the consumer seeks back to it and reads it again after a backoff (100 ms, doubling to 5 s). Messages received through the bus follow the [delivery policy](CONFIGURATION.md#delivery-policy-of-one-way-messages), which retries in place and writes a failed message to `{topic}.dead-letter` before committing. A consumer that cannot go on logs `SubscriptionFaulted` and makes readiness `NotReady`.
 
 ## Consumer supervision
 
-A handler may run longer than `max.poll.interval.ms`: after 500 ms the consumer pauses its partitions and keeps polling until the handler finishes, then commits and resumes. A rebalance waits up to 5 seconds for the running handler so that its offset can be committed; after that the message can also reach the partition's new owner.
+A handler may run longer than `max.poll.interval.ms`: after 500 ms the consumer pauses its partitions and keeps polling until the handler finishes, then stores the offset and resumes. A rebalance waits up to 5 seconds for the running handler so that its offset can be committed; after that the message can also reach the partition's new owner.
 
 | Error | Behavior |
 |---|---|

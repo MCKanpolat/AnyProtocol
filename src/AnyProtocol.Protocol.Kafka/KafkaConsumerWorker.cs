@@ -146,6 +146,7 @@ internal sealed class KafkaConsumerWorker(KafkaSubscription subscription)
             builder.SetPartitionsAssignedHandler((_, _) => OnAssigned());
         }
 
+        builder.SetOffsetsCommittedHandler(OnCommitted);
         builder.SetPartitionsRevokedHandler(OnRevoked);
         builder.SetPartitionsLostHandler(OnLost);
         return builder.Build();
@@ -266,15 +267,24 @@ internal sealed class KafkaConsumerWorker(KafkaSubscription subscription)
         }
     }
 
+    // Marks a handled message for the next background commit, which a revocation or close runs first.
     private void Commit(IConsumer<string, byte[]> consumer, ConsumeResult<string, byte[]> result)
     {
         try
         {
-            consumer.Commit(result);
+            consumer.StoreOffset(result);
         }
         catch (KafkaException exception) when (!exception.Error.IsFatal)
         {
             ReportRejectedAcknowledgement(exception, result.Topic);
+        }
+    }
+
+    private void OnCommitted(IConsumer<string, byte[]> consumer, CommittedOffsets committed)
+    {
+        if (committed.Error.IsError && committed.Error.Code != ErrorCode.Local_NoOffset)
+        {
+            ReportRejectedAcknowledgement(new KafkaException(committed.Error), subscription.Topic);
         }
     }
 

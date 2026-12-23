@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using AnyProtocol.Abstraction;
 using AnyProtocol.Configuration;
 using AnyProtocol.Encoder.Abstraction;
@@ -14,6 +15,7 @@ namespace AnyProtocol.Protocol.Grpc.AspNetCore;
 public class AnyProtocolGrpcService
 {
     private const string ReplyChannel = "_anyprotocol.grpc.response";
+    private readonly Lazy<FrozenDictionary<(string?, string?), ServerRoutePlan>> _routes;
     private readonly RuntimePlan _runtimePlan;
     private readonly TransportRegistry _registry;
     private readonly MessageDispatcher _dispatcher;
@@ -68,6 +70,8 @@ public class AnyProtocolGrpcService
         _codec = codec ?? throw new ArgumentNullException(nameof(codec));
         _envelopeFactory = envelopeFactory ?? DefaultMessageEnvelopeFactory.CreateDefault();
         _admission = admission ?? CreateStandaloneAdmission();
+        // Built on first use, when every transport has been registered.
+        _routes = new Lazy<FrozenDictionary<(string?, string?), ServerRoutePlan>>(IndexRoutes);
     }
 
     /// <summary>
@@ -217,18 +221,16 @@ public class AnyProtocolGrpcService
     }
 
     private ServerRoutePlan? FindRoute(TransportEnvelope request)
-    {
-        var contract = request.Headers[HeaderNames.Contract];
-        var method = request.Headers[HeaderNames.Method];
-        return _runtimePlan.ServerRoutes
+        => _routes.Value.GetValueOrDefault(
+            (request.Headers[HeaderNames.Contract], request.Headers[HeaderNames.Method]));
+
+    private FrozenDictionary<(string?, string?), ServerRoutePlan> IndexRoutes()
+        => _runtimePlan.ServerRoutes
             .Where(route =>
                 _registry.TryGet(route.Protocol, out var transport) &&
                 transport is GrpcServerProtocol)
-            .SingleOrDefault(
-                route =>
-                    route.Method.ContractName == contract &&
-                    route.Method.MethodName == method);
-    }
+            .ToFrozenDictionary(
+                static route => ((string?)route.Method.ContractName, (string?)route.Method.MethodName));
 
     private EventPlan? FindEventRoute(TransportEnvelope request)
     {

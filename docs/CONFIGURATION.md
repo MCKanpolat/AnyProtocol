@@ -166,7 +166,7 @@ Channels cannot contain `{`, `}`, `?`, `#`, empty path segments, or whitespace-o
 | `ProducerFlushTimeout` | 10 seconds |
 | `ProducerConfig` / `ConsumerConfig` | Empty ordinal dictionaries |
 
-The built producer starts with idempotence enabled and `Acks.All`; `ProducerConfig` overrides are applied afterward. Consumers disable auto-commit and auto-offset-store. Topic names are limited to 249 ASCII letters/digits plus `.`, `_`, and `-`.
+The built producer starts with idempotence enabled and `Acks.All`; `ProducerConfig` overrides are applied afterward. Consumers always store an offset only after its message was handled and commit stored offsets in the background (`auto.commit.interval.ms`, 100 ms unless overridden); see [Kafka](KAFKA.md#register). Topic names are limited to 249 ASCII letters/digits plus `.`, `_`, and `-`.
 
 ### ZeroMQ
 
