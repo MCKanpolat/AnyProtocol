@@ -24,6 +24,8 @@ internal sealed class LinkDefinition
 
     internal IMessageSerializer? Serializer { get; set; }
 
+    internal TimeSpan DeadlineTolerance { get; set; } = TimeSpan.FromSeconds(1);
+
     internal LargePayloadOffloadOptions? LargePayloadOffload { get; set; }
 
     internal void Validate(ContractDescriptorFactory descriptorFactory)
@@ -525,6 +527,9 @@ public sealed record ClientRegistration(
     /// </summary>
     /// <value>The transport name.</value>
     public string TransportName => Protocol.Value;
+
+    /// <summary>Gets the configured time limit of one attempt, when one was set.</summary>
+    public TimeSpan? AttemptTimeout { get; init; }
 }
 
 /// <summary>

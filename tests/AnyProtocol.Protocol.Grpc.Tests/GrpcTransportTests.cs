@@ -201,8 +201,10 @@ public sealed class GrpcTransportTests
         await using var clientProvider = CreateClientProvider(host, codec: new PrefixEnvelopeCodec());
         var client = clientProvider.GetRequiredService<IGrpcTestService>();
 
-        await Assert.ThrowsAsync<IOException>(
+        var fault = await Assert.ThrowsAsync<AnyProtocolFaultException>(
             async () => await client.EchoAsync(new GrpcRequest("incompatible"), CancellationToken.None));
+        Assert.StartsWith("grpc_", fault.Fault.Code, StringComparison.Ordinal);
+        Assert.False(fault.Fault.Retryable);
     }
 
     [Fact]

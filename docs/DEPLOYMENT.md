@@ -117,6 +117,6 @@ The default drain timeout is 30 seconds and the forced-cancellation timeout is 5
 - Configuration and endpoint-shape errors fail startup.
 - Partial subscription startup is rolled back and reported as an aggregate failure.
 - REST non-success responses become `FaultMessage` envelopes; direct send maps validation faults to `AnyProtocolValidationException` and other faults to `AnyProtocolFaultException`.
-- gRPC status failures become `IOException`, cancellation becomes `OperationCanceledException`, and stream deadline expiry becomes `TimeoutException`.
+- gRPC `Unavailable`, `ResourceExhausted`, and `Aborted` become `IOException`, `DeadlineExceeded` becomes `TimeoutException`, other statuses become `AnyProtocolFaultException`, and cancellation becomes `OperationCanceledException`.
 - Failed Kafka and RabbitMQ events are retried by the delivery policy and then written to the dead-letter destination; with dead-lettering disabled, the first such message stops its subscription and readiness reports `NotReady`.
 - ZeroMQ socket-loop, decode, handler, pending-send, and forced-shutdown failures use `ILogWriterFactory` with stable event IDs. The default writer is a no-op; register `AnyProtocol.Logging.Microsoft` or another adapter for application logs.

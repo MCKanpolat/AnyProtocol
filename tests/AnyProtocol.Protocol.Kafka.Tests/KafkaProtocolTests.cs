@@ -196,6 +196,19 @@ public sealed class KafkaProtocolTests(KafkaFixture fixture)
                 BootstrapServers = broker.GetBootstrapAddress(),
                 ConsumerConfig = new Dictionary<string, string> { ["session.timeout.ms"] = "6000" }
             });
+        // A broker that just started may not have elected its controller, which topic creation needs.
+        await EventuallyAsync(async () =>
+        {
+            try
+            {
+                await transport.SendAsync("orders.outage.warm-up", Envelope("warm-up"));
+                return true;
+            }
+            catch (KafkaException)
+            {
+                return false;
+            }
+        });
         var bodies = new System.Collections.Concurrent.ConcurrentQueue<string>();
         await using var subscription = await transport.SubscribeAsync(
             "orders.outage",

@@ -293,13 +293,13 @@ public sealed class AnyProtocolClientInvoker : IClientInvoker, IAsyncDisposable
         IMessagingProtocol transport,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        context.Headers[HeaderNames.Deadline] ??= _envelopeFactory.GetUtcNow()
+            .Add(registration.Timeout)
+            .ToString("O");
         var envelope = await _payloadOffloader.OffloadAsync(
                 new TransportEnvelope(context.Headers, context.Body),
                 cancellationToken)
             .ConfigureAwait(false);
-        context.Headers[HeaderNames.Deadline] ??= _envelopeFactory.GetUtcNow()
-            .Add(registration.Timeout)
-            .ToString("O");
         var responses = transport is IStreamingTransport streamingTransport
             ? streamingTransport.StreamAsync(method.Channel, envelope, context.CancellationToken)
             : _streamEngines.GetOrAdd(
@@ -318,13 +318,13 @@ public sealed class AnyProtocolClientInvoker : IClientInvoker, IAsyncDisposable
         var registration = _registrations.Values.Single(
             candidate => (candidate.ContractType.FullName ?? candidate.ContractType.Name) == contractName);
         var transport = _transports.GetRequired(registration.TransportName);
+        context.Headers[HeaderNames.Deadline] ??= _envelopeFactory.GetUtcNow()
+            .Add(registration.Timeout)
+            .ToString("O");
         var envelope = await _payloadOffloader.OffloadAsync(
                 new TransportEnvelope(context.Headers, context.Body),
                 context.CancellationToken)
             .ConfigureAwait(false);
-        context.Headers[HeaderNames.Deadline] ??= _envelopeFactory.GetUtcNow()
-            .Add(registration.Timeout)
-            .ToString("O");
 
         if (context.MessageType == MessageType.Event)
         {
@@ -362,20 +362,48 @@ public sealed class AnyProtocolClientInvoker : IClientInvoker, IAsyncDisposable
                 MaxAttempts = registration.MaxRetryAttempts,
                 MaxTotalTime = registration.Timeout
             });
+        var attemptTimeout = GetAttemptTimeout(registration, context.Method);
         await retry.InvokeAsync(
                 context,
                 async retryContext =>
                 {
                     MessageContextRuntime.Get(retryContext).Result.Response = await engine.RequestAsync(
                             retryContext.Channel,
-                            envelope,
-                            registration.Timeout,
+                            ForAttempt(envelope, attemptTimeout),
+                            attemptTimeout,
                             retryContext.CancellationToken,
                             context.Method)
                         .ConfigureAwait(false);
                     ThrowIfFault(MessageContextRuntime.Get(retryContext).Result.Response!);
                 })
             .ConfigureAwait(false);
+    }
+
+    private static TimeSpan GetAttemptTimeout(
+        ClientRegistration registration,
+        ContractMethodDescriptor? method)
+    {
+        var retried = registration.MaxRetryAttempts > 1 && method?.IsIdempotent == true;
+        var attempt = registration.AttemptTimeout ??
+                      (retried
+                          ? registration.Timeout / registration.MaxRetryAttempts
+                          : registration.Timeout);
+        return attempt < registration.Timeout ? attempt : registration.Timeout;
+    }
+
+    // The server drops a request nobody waits for any more, so each attempt carries its own limit.
+    private TransportEnvelope ForAttempt(TransportEnvelope envelope, TimeSpan attemptTimeout)
+    {
+        var deadline = _envelopeFactory.GetUtcNow().Add(attemptTimeout);
+        if (DateTimeOffset.TryParse(envelope.Headers[HeaderNames.Deadline], out var overall) &&
+            overall <= deadline)
+        {
+            return envelope;
+        }
+
+        var headers = new MessageHeaders(envelope.Headers);
+        headers[HeaderNames.Deadline] = deadline.ToString("O");
+        return new TransportEnvelope(headers, envelope.Body);
     }
 
     private ClientRegistration GetRegistration(Type contractType)
@@ -398,7 +426,16 @@ public sealed class AnyProtocolClientInvoker : IClientInvoker, IAsyncDisposable
             throw new AnyProtocolValidationException(fault);
         }
 
-        throw new AnyProtocolFaultException(fault);
+        throw new AnyProtocolFaultException(fault)
+        {
+            RetryAfter = long.TryParse(
+                envelope.Headers[HeaderNames.RetryAfter],
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out var milliseconds)
+                ? TimeSpan.FromMilliseconds(milliseconds)
+                : null
+        };
     }
 
 }

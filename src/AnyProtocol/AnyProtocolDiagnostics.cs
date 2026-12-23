@@ -54,6 +54,8 @@ public static class AnyProtocolDiagnostics
     public const string DeadLettersName = "anyprotocol.messaging.dead_letters";
     /// <summary>The count of one-way messages dropped without reaching a dead-letter channel.</summary>
     public const string DiscardedMessagesName = "anyprotocol.messaging.discarded";
+    /// <summary>The count of requests rejected or canceled because their deadline had passed.</summary>
+    public const string ExpiredRequestsName = "anyprotocol.messaging.expired";
     /// <summary>The count of inbox leases that could not be renewed, completed, or released.</summary>
     public const string InboxFailuresName = "anyprotocol.inbox.failures";
     /// <summary>
@@ -107,6 +109,8 @@ public static class AnyProtocolDiagnostics
         Meter.CreateCounter<long>(DeadLettersName, "{message}");
     private static readonly Counter<long> Discarded =
         Meter.CreateCounter<long>(DiscardedMessagesName, "{message}");
+    private static readonly Counter<long> Expired =
+        Meter.CreateCounter<long>(ExpiredRequestsName, "{request}");
     private static readonly Counter<long> InboxFailures =
         Meter.CreateCounter<long>(InboxFailuresName, "{failure}");
     private static readonly UpDownCounter<long> ActiveWork =
@@ -236,6 +240,9 @@ public static class AnyProtocolDiagnostics
 
     internal static void RecordDiscarded(string contract, string? method, string transportName)
         => Discarded.Add(1, DiagnosticTags.Create(contract, method, transportName, "event", "fault"));
+
+    internal static void RecordExpired(string contract, string? method, string transportName)
+        => Expired.Add(1, DiagnosticTags.Create(contract, method, transportName, "request", "expired"));
 
     internal static void RecordInboxFailure(string store, string failure)
         => InboxFailures.Add(

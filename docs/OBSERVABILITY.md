@@ -25,6 +25,7 @@ Activities are named `anyprotocol {operation}` and use `Producer` for outbound a
 | `anyprotocol.messaging.shutdown.forced_cancellations` | `Counter<long>` | `{work}` |
 | `anyprotocol.transport.failures` | `Counter<long>` | `{failure}` |
 | `anyprotocol.messaging.retries` | `Counter<long>` | `{retry}` |
+| `anyprotocol.messaging.expired` | `Counter<long>` | `{request}` |
 | `anyprotocol.messaging.dead_letters` | `Counter<long>` | `{message}` |
 | `anyprotocol.messaging.discarded` | `Counter<long>` | `{message}` |
 | `anyprotocol.inbox.failures` | `Counter<long>` | `{failure}` |
@@ -108,6 +109,7 @@ RabbitMQ contributes `Ready` only while its connection, channel, and exchange ar
 | 1100 | `RetryScheduled` | Delivery policy / Warning |
 | 1200 | `OperationTimedOut` | `LoggingFilter` / Error |
 | 1201 | `OperationCancelled` | `LoggingFilter` / Error |
+| 1202 | `RequestExpired` | Request past its deadline / Warning |
 | 1300 | `OperationFaulted` | `LoggingFilter` / Error |
 | 1400 | `DeadLettered` | Delivery policy / Warning |
 | 1500 | `ReadinessFailed` | Reserved; not emitted by the built-in logger |

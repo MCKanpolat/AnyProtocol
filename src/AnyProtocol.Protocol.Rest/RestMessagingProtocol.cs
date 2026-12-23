@@ -1,5 +1,7 @@
-using System.Reflection;
+using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
+using System.Reflection;
 using System.Text.Json;
 using AnyProtocol.Abstraction;
 using AnyProtocol.Protocol.Abstraction;
@@ -153,22 +155,17 @@ public sealed class RestMessagingProtocol :
         CancellationToken cancellationToken)
     {
         using var request = CreateRequest(channel, envelope, httpMethod);
-        using var response = await _httpClient.SendAsync(
-                request,
-                HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken)
-            .ConfigureAwait(false);
+        using var response = await SendHttpAsync(request, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
-            var body = await response.Content.ReadAsByteArrayAsync(cancellationToken)
-                .ConfigureAwait(false);
-            var fault = ParseProblem(body, response.ReasonPhrase);
+            var body = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
+            var fault = ReadFault(response, body);
             if (string.Equals(fault.Code, "validation_failed", StringComparison.Ordinal))
             {
                 throw new AnyProtocolValidationException(fault);
             }
 
-            throw new AnyProtocolFaultException(fault);
+            throw new AnyProtocolFaultException(fault) { RetryAfter = GetRetryAfter(response) };
         }
     }
 
@@ -216,17 +213,19 @@ public sealed class RestMessagingProtocol :
         CancellationToken cancellationToken)
     {
         using var request = CreateRequest(channel, requestEnvelope, httpMethod);
-        using var response = await _httpClient.SendAsync(
-                request,
-                HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken)
-            .ConfigureAwait(false);
-        var body = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+        using var response = await SendHttpAsync(request, cancellationToken).ConfigureAwait(false);
+        var body = await ReadBodyAsync(response, cancellationToken).ConfigureAwait(false);
         var headers = ReadHeaders(response);
 
         if (!response.IsSuccessStatusCode)
         {
-            var fault = ParseProblem(body, response.ReasonPhrase);
+            var fault = ReadFault(response, body);
+            if (GetRetryAfter(response) is { } retryAfter)
+            {
+                headers[HeaderNames.RetryAfter] = ((long)retryAfter.TotalMilliseconds)
+                    .ToString(CultureInfo.InvariantCulture);
+            }
+
             headers[HeaderNames.MessageType] = MessageType.Fault.ToString();
             headers[HeaderNames.ContentType] = requestEnvelope.Headers[HeaderNames.ContentType];
             return new TransportEnvelope(headers, _serializer.Serialize(fault));
@@ -241,6 +240,64 @@ public sealed class RestMessagingProtocol :
     /// </summary>
     /// <returns>A task that represents the asynchronous operation.</returns>
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    // Connection failures and HttpClient timeouts surface as the exception types that are retried.
+    private async Task<HttpResponseMessage> SendHttpAsync(
+        HttpRequestMessage request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _httpClient.SendAsync(
+                    request,
+                    HttpCompletionOption.ResponseHeadersRead,
+                    cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new IOException($"The REST request failed: {exception.Message}", exception);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException("The REST request timed out.", exception);
+        }
+    }
+
+    private static async Task<byte[]> ReadBodyAsync(
+        HttpResponseMessage response,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await response.Content.ReadAsByteArrayAsync(cancellationToken)
+                .ConfigureAwait(false);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new IOException($"The REST response failed: {exception.Message}", exception);
+        }
+    }
+
+    private static FaultMessage ReadFault(HttpResponseMessage response, byte[] body)
+    {
+        var fault = ParseProblem(body, response.ReasonPhrase);
+        return response.StatusCode is HttpStatusCode.RequestTimeout
+            or HttpStatusCode.TooManyRequests
+            or HttpStatusCode.BadGateway
+            or HttpStatusCode.ServiceUnavailable
+            or HttpStatusCode.GatewayTimeout
+            ? fault with { Retryable = true }
+            : fault;
+    }
+
+    private static TimeSpan? GetRetryAfter(HttpResponseMessage response)
+    {
+        // A date is relative to the server's own clock, which its Date header carries.
+        var header = response.Headers.RetryAfter;
+        var wait = header?.Delta ?? header?.Date - response.Headers.Date;
+        return wait < TimeSpan.Zero ? TimeSpan.Zero : wait;
+    }
 
     private HttpRequestMessage CreateRequest(
         string channel,

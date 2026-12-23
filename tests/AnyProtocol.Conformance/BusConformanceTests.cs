@@ -317,7 +317,7 @@ public abstract class BusConformanceTests
         }
     }
 
-    [SkippableFact(Skip = "Bilinen açık: PR-11")]
+    [SkippableFact]
     public async Task Expired_request_is_not_executed()
     {
         await using var topology = CreateTopology(new BusTopologySettings());
@@ -348,7 +348,7 @@ public abstract class BusConformanceTests
         Assert.Equal(0, hosts.Server.Probe.RequestsFor("expired"));
     }
 
-    [SkippableFact(Skip = "Bilinen açık: PR-11")]
+    [SkippableFact]
     public async Task Timed_out_idempotent_request_is_retried()
     {
         await using var topology = CreateTopology(new BusTopologySettings());
