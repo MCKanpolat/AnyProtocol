@@ -169,7 +169,7 @@ public sealed class MessageDispatcher
                         method,
                         protocol?.Value ?? registration.TransportName),
                     registration.Delivery,
-                    async (attempt, token) =>
+                    async (attempt, _, token) =>
                         await _requestDispatcher.HandleAsync(
                                 registration,
                                 method,
@@ -340,10 +340,10 @@ public sealed class MessageDispatcher
                 Method: null,
                 registration.TransportName),
             registration.Delivery,
-            async (attempt, token) =>
+            async (attempt, number, token) =>
             {
                 var payload = await _payloadMaterializer.MaterializeAsync(attempt, token).ConfigureAwait(false);
-                await _eventDispatcher.HandleAsync(registration, payload, transport, stopRetrying, token)
+                await _eventDispatcher.HandleAsync(registration, payload, transport, number, stopRetrying, token)
                     .ConfigureAwait(false);
             },
             retryInProcess,

@@ -318,7 +318,10 @@ public sealed class GreetingPublishedHandler : IEventConsumer<GreetingPublished>
 
     public Task<GreetingPublished> Received => _received.Task;
 
-    public ValueTask ConsumeAsync(GreetingPublished @event)
+    public ValueTask ConsumeAsync(
+        GreetingPublished @event,
+        EventContext context,
+        CancellationToken cancellationToken)
     {
         _received.TrySetResult(@event);
         return ValueTask.CompletedTask;

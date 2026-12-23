@@ -7,9 +7,11 @@ namespace AnyProtocol.Abstraction;
 public interface IEventConsumer<in TEvent> where TEvent : class
 {
     /// <summary>
-    /// Performs the consume async operation.
+    /// Handles one delivery of an event. Returning acknowledges it; throwing fails the attempt.
     /// </summary>
-    /// <param name="e">The e.</param>
-    /// <returns>A task that represents the asynchronous operation.</returns>
-    ValueTask ConsumeAsync(TEvent e);
+    /// <param name="event">The event.</param>
+    /// <param name="context">The metadata of this delivery.</param>
+    /// <param name="cancellationToken">Signaled when the handler has to stop.</param>
+    /// <returns>A task that represents the handling of the event.</returns>
+    ValueTask ConsumeAsync(TEvent @event, EventContext context, CancellationToken cancellationToken);
 }

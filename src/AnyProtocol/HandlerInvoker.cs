@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -46,7 +47,17 @@ internal sealed class HandlerInvoker
                         static key => CompileEventHandler(key.Item2));
                 }
 
-                await eventInvoker(eventHandler, context.Message!).ConfigureAwait(false);
+                var delivery = new EventContext(
+                    context.Headers.TryGetValue(HeaderNames.MessageId, out var messageId) ? messageId : null,
+                    context.Headers.TryGetValue(HeaderNames.CorrelationId, out var correlationId)
+                        ? correlationId
+                        : null,
+                    context.Channel,
+                    dispatchState.Attempt,
+                    new ReadOnlyDictionary<string, string>(
+                        new Dictionary<string, string>(context.Headers, StringComparer.OrdinalIgnoreCase)));
+                await eventInvoker(eventHandler, context.Message!, delivery, context.CancellationToken)
+                    .ConfigureAwait(false);
                 AnyProtocolDiagnostics.RecordHandler(
                     context,
                     eventRegistration.TransportName,
@@ -185,11 +196,16 @@ internal sealed class HandlerInvoker
         var consumeMethod = consumerType.GetMethod(nameof(IEventConsumer<object>.ConsumeAsync))!;
         var target = Expression.Parameter(typeof(object), "target");
         var message = Expression.Parameter(typeof(object), "message");
+        var context = Expression.Parameter(typeof(EventContext), "context");
+        var cancellationToken = Expression.Parameter(typeof(CancellationToken), "cancellationToken");
         var body = Expression.Call(
             Expression.Convert(target, consumerType),
             consumeMethod,
-            Expression.Convert(message, eventType));
-        return Expression.Lambda<GeneratedEventHandler>(body, target, message).Compile();
+            Expression.Convert(message, eventType),
+            context,
+            cancellationToken);
+        return Expression.Lambda<GeneratedEventHandler>(body, target, message, context, cancellationToken)
+            .Compile();
     }
 
     [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(

@@ -11,6 +11,7 @@ public sealed class AnyProtocolGeneratorTests
     public void Generates_event_consumer_dispatch_for_closed_registration()
     {
         const string source = """
+            using System.Threading;
             using System.Threading.Tasks;
             using AnyProtocol.Abstraction;
             using AnyProtocol.Configuration;
@@ -21,7 +22,10 @@ public sealed class AnyProtocolGeneratorTests
 
             public sealed class OrderPlacedHandler : IEventConsumer<OrderPlaced>
             {
-                public ValueTask ConsumeAsync(OrderPlaced e) => ValueTask.CompletedTask;
+                public ValueTask ConsumeAsync(
+                    OrderPlaced e,
+                    EventContext context,
+                    CancellationToken cancellationToken) => ValueTask.CompletedTask;
             }
 
             public static class Setup
@@ -41,7 +45,8 @@ public sealed class AnyProtocolGeneratorTests
         Assert.Contains("typeof(global::Demo.OrderPlaced)", generated);
         Assert.Contains("typeof(global::Demo.OrderPlacedHandler)", generated);
         Assert.Contains(
-            "((global::Demo.OrderPlacedHandler)target).ConsumeAsync((global::Demo.OrderPlaced)message)",
+            "((global::Demo.OrderPlacedHandler)target).ConsumeAsync(" +
+            "(global::Demo.OrderPlaced)message, context, cancellationToken)",
             generated);
         Assert.Contains("ModuleInitializer", generated);
     }
@@ -92,6 +97,7 @@ public sealed class AnyProtocolGeneratorTests
     public void Deduplicates_duplicate_event_registration()
     {
         const string source = """
+            using System.Threading;
             using System.Threading.Tasks;
             using AnyProtocol.Abstraction;
             using AnyProtocol.Configuration;
@@ -102,7 +108,10 @@ public sealed class AnyProtocolGeneratorTests
 
             public sealed class OrderPlacedHandler : IEventConsumer<OrderPlaced>
             {
-                public ValueTask ConsumeAsync(OrderPlaced e) => ValueTask.CompletedTask;
+                public ValueTask ConsumeAsync(
+                    OrderPlaced e,
+                    EventContext context,
+                    CancellationToken cancellationToken) => ValueTask.CompletedTask;
             }
 
             public static class Setup
@@ -133,6 +142,7 @@ public sealed class AnyProtocolGeneratorTests
     {
         const string source = """
             using System.Collections.Generic;
+            using System.Threading;
             using System.Threading;
             using System.Threading.Tasks;
             using AnyProtocol.Configuration;
@@ -226,6 +236,7 @@ public sealed class AnyProtocolGeneratorTests
     {
         const string source = """
             #nullable enable
+            using System.Threading;
             using System.Threading.Tasks;
             using AnyProtocol.Configuration;
 
@@ -297,6 +308,7 @@ public sealed class AnyProtocolGeneratorTests
     public void Private_interface_helpers_are_not_generated_as_wire_operations()
     {
         const string source = """
+            using System.Threading;
             using System.Threading.Tasks;
             using AnyProtocol.Configuration;
 
@@ -325,6 +337,7 @@ public sealed class AnyProtocolGeneratorTests
     public void Blank_channel_attributes_use_conventional_route()
     {
         const string source = """
+            using System.Threading;
             using System.Threading.Tasks;
             using AnyProtocol.Abstraction;
             using AnyProtocol.Configuration;
@@ -355,6 +368,7 @@ public sealed class AnyProtocolGeneratorTests
     public void Reports_diagnostic_for_inherited_partition_key_collision()
     {
         const string source = """
+            using System.Threading;
             using System.Threading.Tasks;
             using AnyProtocol.Abstraction;
             using AnyProtocol.Configuration;
@@ -391,6 +405,7 @@ public sealed class AnyProtocolGeneratorTests
     public void Generated_and_runtime_descriptors_resolve_inherited_interface_partition_key()
     {
         const string source = """
+            using System.Threading;
             using System.Threading.Tasks;
             using AnyProtocol.Abstraction;
             using AnyProtocol.Configuration;
@@ -447,6 +462,7 @@ public sealed class AnyProtocolGeneratorTests
     public void Analyzer_and_runtime_accept_inherited_idempotent_contract()
     {
         const string source = """
+            using System.Threading;
             using System.Threading.Tasks;
             using AnyProtocol.Abstraction;
             using AnyProtocol.Configuration;
@@ -496,6 +512,7 @@ public sealed class AnyProtocolGeneratorTests
         yield return
         [
             """
+            using System.Threading;
             using System.Threading.Tasks;
             using AnyProtocol.Configuration;
             namespace Demo;
@@ -542,6 +559,7 @@ public sealed class AnyProtocolGeneratorTests
         yield return
         [
             """
+            using System.Threading;
             using System.Threading.Tasks;
             using AnyProtocol.Abstraction;
             using AnyProtocol.Configuration;
@@ -606,6 +624,7 @@ public sealed class AnyProtocolGeneratorTests
         string updatedFragment)
     {
         const string template = """
+            using System.Threading;
             using System.Threading.Tasks;
             using AnyProtocol.Abstraction;
             using AnyProtocol.Configuration;

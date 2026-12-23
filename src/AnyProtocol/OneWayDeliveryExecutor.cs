@@ -40,7 +40,9 @@ internal sealed class OneWayDeliveryExecutor
     /// <summary>Attempts the message according to <paramref name="policy"/>.</summary>
     /// <param name="delivery">The received message.</param>
     /// <param name="policy">The retry and dead-letter policy.</param>
-    /// <param name="attempt">Runs the handler once over a private copy of the envelope.</param>
+    /// <param name="attempt">
+    /// Runs the handler once over a private copy of the envelope; gets the attempt's number.
+    /// </param>
     /// <param name="retryInProcess">
     /// False when the caller is waiting for the outcome, so that a failure is final at once.
     /// </param>
@@ -49,7 +51,7 @@ internal sealed class OneWayDeliveryExecutor
     public async ValueTask ExecuteAsync(
         OneWayDelivery delivery,
         DeliveryPolicy policy,
-        Func<TransportEnvelope, CancellationToken, ValueTask> attempt,
+        Func<TransportEnvelope, int, CancellationToken, ValueTask> attempt,
         bool retryInProcess,
         CancellationToken stopRetrying,
         CancellationToken cancellationToken)
@@ -63,6 +65,7 @@ internal sealed class OneWayDeliveryExecutor
                 // Filters may change headers, so no attempt sees what an earlier one left behind.
                 await attempt(
                         new TransportEnvelope(new MessageHeaders(delivery.Envelope.Headers), delivery.Envelope.Body),
+                        number,
                         cancellationToken)
                     .ConfigureAwait(false);
                 return;
