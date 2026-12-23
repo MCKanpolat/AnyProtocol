@@ -75,7 +75,7 @@ public sealed class OrderPlacedHandler : IEventConsumer<OrderPlaced>
     public static TaskCompletionSource<OrderPlaced> Received { get; set; } =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public ValueTask ConsumeAsync(OrderPlaced e)
+    public ValueTask ConsumeAsync(OrderPlaced e, EventContext context, CancellationToken cancellationToken)
     {
         Received.TrySetResult(e);
         return ValueTask.CompletedTask;

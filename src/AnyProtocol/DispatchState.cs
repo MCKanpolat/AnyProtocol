@@ -11,8 +11,10 @@ internal sealed class DispatchState
     public DispatchState(
         ServerRegistration? registration,
         EventRegistration? eventRegistration,
-        IMessagingProtocol? transport)
+        IMessagingProtocol? transport,
+        int attempt = 1)
     {
+        Attempt = attempt;
         Registration = registration;
         EventRegistration = eventRegistration;
         Transport = transport;
@@ -24,4 +26,7 @@ internal sealed class DispatchState
 
     public IMessagingProtocol? Transport { get; }
 
+
+    /// <summary>Gets which attempt of the delivery is running, starting at 1.</summary>
+    public int Attempt { get; }
 }

@@ -34,6 +34,8 @@ public interface IBusService
 /// <summary>Observes and scripts the handlers of one host.</summary>
 public sealed class BusProbe
 {
+    public ConcurrentQueue<EventContext> Contexts { get; } = new();
+
     /// <summary>Scripts an event delivery. Throwing fails that attempt.</summary>
     public Func<BusEvent, Task>? OnEvent { get; set; }
 
@@ -62,8 +64,9 @@ public sealed class BusProbe
 
 public sealed class BusEventHandler(BusProbe probe) : IEventConsumer<BusEvent>
 {
-    public async ValueTask ConsumeAsync(BusEvent e)
+    public async ValueTask ConsumeAsync(BusEvent e, EventContext context, CancellationToken cancellationToken)
     {
+        probe.Contexts.Enqueue(context);
         probe.Attempts.Enqueue(e.Id);
         if (probe.OnEvent is { } script)
         {

@@ -1,3 +1,5 @@
+using AnyProtocol.Abstraction;
+
 namespace AnyProtocol;
 
 /// <summary>
@@ -78,5 +80,11 @@ public static class GeneratedEventDispatchRegistry
 /// </summary>
 /// <param name="target">The event consumer instance.</param>
 /// <param name="message">The event message.</param>
+/// <param name="context">The metadata of the delivery.</param>
+/// <param name="cancellationToken">Signaled when the handler has to stop.</param>
 /// <returns>A task that represents the event handling operation.</returns>
-public delegate ValueTask GeneratedEventHandler(object target, object message);
+public delegate ValueTask GeneratedEventHandler(
+    object target,
+    object message,
+    EventContext context,
+    CancellationToken cancellationToken);

@@ -76,6 +76,7 @@ public sealed class EventRegistrationTests
 
     public sealed class ShippedHandler : IEventConsumer<Shipped>
     {
-        public ValueTask ConsumeAsync(Shipped e) => ValueTask.CompletedTask;
+        public ValueTask ConsumeAsync(Shipped e, EventContext context, CancellationToken cancellationToken)
+            => ValueTask.CompletedTask;
     }
 }

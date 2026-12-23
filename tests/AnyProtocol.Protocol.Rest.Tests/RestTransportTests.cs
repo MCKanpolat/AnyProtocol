@@ -140,7 +140,7 @@ public sealed class RestOrderPlacedHandler : IEventConsumer<RestOrderPlaced>
     public static TaskCompletionSource<RestOrderPlaced> Received { get; set; } =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public ValueTask ConsumeAsync(RestOrderPlaced e)
+    public ValueTask ConsumeAsync(RestOrderPlaced e, EventContext context, CancellationToken cancellationToken)
     {
         Received.TrySetResult(e);
         return ValueTask.CompletedTask;

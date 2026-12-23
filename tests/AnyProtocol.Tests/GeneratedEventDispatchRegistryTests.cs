@@ -1,3 +1,4 @@
+using AnyProtocol.Abstraction;
 using Xunit;
 
 namespace AnyProtocol.Tests;
@@ -24,7 +25,11 @@ public sealed class GeneratedEventDispatchRegistryTests
                 typeof(TestHandler),
                 out var generated));
 
-        await generated(handler, new TestEvent("registered"));
+        await generated(
+            handler,
+            new TestEvent("registered"),
+            new EventContext("id", null, "events", 1, new Dictionary<string, string>()),
+            CancellationToken.None);
 
         Assert.Equal("registered", handler.Value);
     }
@@ -47,13 +52,21 @@ public sealed class GeneratedEventDispatchRegistryTests
         Assert.Contains(typeof(ConflictHandler).FullName!, exception.Message);
     }
 
-    private static ValueTask Dispatch(object target, object message)
+    private static ValueTask Dispatch(
+        object target,
+        object message,
+        EventContext context,
+        CancellationToken cancellationToken)
     {
         ((TestHandler)target).Value = ((TestEvent)message).Value;
         return ValueTask.CompletedTask;
     }
 
-    private static ValueTask AlternativeDispatch(object target, object message)
+    private static ValueTask AlternativeDispatch(
+        object target,
+        object message,
+        EventContext context,
+        CancellationToken cancellationToken)
         => ValueTask.CompletedTask;
 
     private sealed record TestEvent(string Value);
@@ -67,6 +80,10 @@ public sealed class GeneratedEventDispatchRegistryTests
 
     private sealed class ConflictHandler;
 
-    private static ValueTask ConflictDispatch(object target, object message)
+    private static ValueTask ConflictDispatch(
+        object target,
+        object message,
+        EventContext context,
+        CancellationToken cancellationToken)
         => ValueTask.CompletedTask;
 }

@@ -424,8 +424,9 @@ public sealed class AnyProtocolGenerator : IIncrementalGenerator
         builder.Append("            global::AnyProtocol.GeneratedEventDispatchRegistry.Register(typeof(")
             .Append(eventName).AppendLine("),");
         builder.Append("                typeof(").Append(handlerName).AppendLine("),");
-        builder.Append("                static (target, message) => ((").Append(handlerName)
-            .Append(")target).ConsumeAsync((").Append(eventName).AppendLine(")message));");
+        builder.Append("                static (target, message, context, cancellationToken) => ((")
+            .Append(handlerName).Append(")target).ConsumeAsync((").Append(eventName)
+            .AppendLine(")message, context, cancellationToken));");
         builder.AppendLine("        }");
         builder.AppendLine("    }");
         builder.AppendLine("}");

@@ -94,7 +94,10 @@ public sealed class InboundArchitectureTests
 
     public sealed class InboundEventHandler : IEventConsumer<InboundEvent>
     {
-        public ValueTask ConsumeAsync(InboundEvent @event) => ValueTask.CompletedTask;
+        public ValueTask ConsumeAsync(
+            InboundEvent @event,
+            EventContext context,
+            CancellationToken cancellationToken) => ValueTask.CompletedTask;
     }
 
     private sealed class SubscriptionTransport : ISendTransport, ISubscriptionTransport

@@ -118,6 +118,15 @@ public abstract class BusConformanceTests
 
         await EventuallyAsync(() => probe.Handled.Contains("transient"), "the event was never handled");
         Assert.Equal(3, probe.AttemptsFor("transient"));
+        var deliveries = probe.Contexts.ToArray();
+        Assert.Equal([1, 2, 3], deliveries.Select(static context => context.Attempt));
+        var messageId = Assert.Single(deliveries.Select(static context => context.MessageId).Distinct());
+        Assert.False(string.IsNullOrWhiteSpace(messageId));
+        Assert.All(deliveries, static context =>
+        {
+            Assert.Equal(EventChannel, context.Channel);
+            Assert.Equal(context.MessageId, context.Headers[HeaderNames.MessageId]);
+        });
         if (topology.HasDeadLetter)
         {
             Assert.Null(await topology.ReadDeadLetterAsync(EventChannel, TimeSpan.FromSeconds(2)));

@@ -789,7 +789,8 @@ public sealed class HardeningTests
 
     public sealed class TestEventHandler : IEventConsumer<TestEvent>
     {
-        public ValueTask ConsumeAsync(TestEvent e) => ValueTask.CompletedTask;
+        public ValueTask ConsumeAsync(TestEvent e, EventContext context, CancellationToken cancellationToken)
+            => ValueTask.CompletedTask;
     }
 
     public sealed class HardeningService : IHardeningService

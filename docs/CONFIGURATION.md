@@ -69,6 +69,21 @@ Validation is atomic: if any selected protocol is unknown or lacks a capability 
 
 ## Events
 
+A handler implements `IEventConsumer<TEvent>`. Returning acknowledges the delivery, throwing fails the attempt:
+
+```csharp
+public sealed class ShipOrder(IShipping shipping) : IEventConsumer<OrderPlaced>
+{
+    public ValueTask ConsumeAsync(
+        OrderPlaced @event,
+        EventContext context,
+        CancellationToken cancellationToken)
+        => shipping.ShipAsync(@event.OrderId, context.MessageId, cancellationToken);
+}
+```
+
+`EventContext` carries the message id, the publisher's correlation id, the channel, the headers, and the attempt number. The id stays the same on every delivery; the attempt number counts the retries of one delivery and starts over when the broker delivers the message again.
+
 `AddEventHandler<TEvent, THandler>` subscribes a handler and also registers `IEventPublisher<TEvent>`. A service that only publishes registers the publisher alone:
 
 ```csharp

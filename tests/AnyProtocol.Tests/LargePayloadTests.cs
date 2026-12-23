@@ -38,7 +38,10 @@ public sealed class LargePayloadEventHandler : IEventConsumer<LargePayloadEvent>
     public static TaskCompletionSource<LargePayloadEvent> Received { get; set; } =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public ValueTask ConsumeAsync(LargePayloadEvent @event)
+    public ValueTask ConsumeAsync(
+        LargePayloadEvent @event,
+        EventContext context,
+        CancellationToken cancellationToken)
     {
         Received.TrySetResult(@event);
         return ValueTask.CompletedTask;
