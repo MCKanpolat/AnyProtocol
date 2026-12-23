@@ -80,7 +80,7 @@ Avoid credentials in client names, exchange names, routing keys, group names, ex
 
 `RabbitMqMessagingProtocol` implements `ITransportReadiness`. The probe is ready only when the connection, channel, and exchange are available; caller cancellation propagates, while broker failures return a sanitized `NotReady` result. The client enables automatic connection and topology recovery using `NetworkRecoveryInterval`.
 
-On shutdown, AnyProtocol cancels and disposes subscriptions before closing the publisher channel and connection. Active handlers receive cancellation and disposal is bounded by `ShutdownTimeout`. Configure the host and orchestrator termination grace period above that value plus application cleanup time.
+On shutdown the bus stops taking messages, lets running handlers finish within `ShutdownOptions.DrainTimeout`, cancels the rest, and disposes subscriptions before the publisher channel and connection close. Closing those is bounded by `ShutdownTimeout`. A delivery that was not acknowledged returns to its queue. Configure the host and orchestrator termination grace period above the [bus timeouts](DEPLOYMENT.md#graceful-shutdown) plus `ShutdownTimeout` and application cleanup time.
 
 ## Troubleshooting
 

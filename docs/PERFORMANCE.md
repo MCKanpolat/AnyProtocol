@@ -6,7 +6,7 @@ AnyProtocol separates deterministic microbenchmarks from broker-backed load test
 
 BenchmarkDotNet isolates binary envelope encode/decode, Text.Json and MessagePack serialization, filter-pipeline depth, direct/interface dispatch, and InMemory event/request-reply paths. Payload-sensitive benchmarks use 256, 4,096, and 65,536 bytes and include allocation/GC diagnostics.
 
-The load runner measures three scenarios (`event`, `request-reply`, `competing-consumers`) across InMemory, RabbitMQ, and Kafka at concurrency 1, 8, and 32. The full cross-product is 81 scenario keys. Each key is `(transport, scenario, payloadBytes, concurrency)`.
+The load runner measures five scenarios across InMemory, RabbitMQ, and Kafka at concurrency 1, 8, and 32: `event`, `request-reply`, and `competing-consumers` drive a transport directly, while `bus-event` and `bus-request-reply` go through `AddAnyProtocol` and show what an application sees. The full cross-product is 135 scenario keys. Each key is `(transport, scenario, payloadBytes, concurrency)`.
 
 Before timing, the runner creates topology/subscriptions, performs a correctness operation, and executes warm-up operations. The measured region records per-operation elapsed time, throughput, nearest-rank p50/p95/p99, process allocations, GC collections, errors, and timeouts. Broker startup and warm-up are excluded.
 
