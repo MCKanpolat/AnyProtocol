@@ -48,13 +48,23 @@ Kafka reply topics default to five-minute retention. The other emulated transpor
 
 ## Streaming and backpressure
 
-gRPC uses native server streaming. InMemory, Kafka, and ZeroMQ emulate streams over publish/subscribe. The emulated `StreamEngine` uses a bounded channel of 32 envelopes by default with `BoundedChannelFullMode.Wait`, validates sequence numbers, and propagates stream completion/fault envelopes.
+gRPC uses native server streaming and its own flow control. InMemory, Kafka, RabbitMQ, and ZeroMQ emulate streams over publish/subscribe, with sequence numbers and completion and fault envelopes.
+
+Emulated streams are flow controlled by credit:
+
+- The request states in `cl-stream-credit` how many items the client can buffer (32 by default). The server sends at most that many and then waits.
+- The client grants new credit as its consumer takes items: after half the buffer, or a second after the previous grant. The reply subscription that all streams of a client share therefore never waits for one consumer.
+- Each server instance listens on a private `_anyprotocol.control.*` channel, which every stream reply names in `cl-stream-control`.
+- A consumer that leaves its stream early, by `break`, cancellation, or timeout, sends a cancellation, and the server cancels the token of that stream's handler. Handlers should observe it.
+- A stream whose consumer takes no further item within `StreamIdleTimeout` (30 seconds, `WithStreamIdleTimeout`) is closed with the fault `stream_idle_timeout`, event `1607`, and the `anyprotocol.messaging.streams.abandoned` metric. This also covers a client that vanished.
+
+The client's `WithTimeout` still bounds a whole stream, so give long streams a longer one. A stream request is acknowledged when its stream ends, so on Kafka a running stream occupies its request partition: give a channel with long streams as many partitions as streams should run at once.
 
 REST does not support streaming contracts. Backpressure means local async writes wait when bounded transport/stream buffers are full; it does not guarantee bounded memory in every internal or broker queue.
 
 ## Cancellation
 
-All built-in profiles set `SupportsCancellation = true`: public async operations honor their cancellation token while sending, receiving, waiting, or dispatching. REST and gRPC pass cancellation to their client calls. Kafka and ZeroMQ cancellation cannot recall a message already accepted by a broker/socket. Emulated cancellation does not create a transport-level remote cancel message.
+All built-in profiles set `SupportsCancellation = true`: public async operations honor their cancellation token while sending, receiving, waiting, or dispatching. REST and gRPC pass cancellation to their client calls. Kafka and ZeroMQ cancellation cannot recall a message already accepted by a broker/socket. Emulated unary requests send no remote cancellation; emulated streams do.
 
 ## Readiness
 

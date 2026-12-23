@@ -150,7 +150,8 @@ public sealed class LinkBuilder
                 ConfigurationKey = configurationKey,
                 RequiredOrdering = options.RequiredOrdering,
                 Delivery = options.Delivery,
-                Concurrency = options.Concurrency
+                Concurrency = options.Concurrency,
+                StreamIdleTimeout = options.StreamIdleTimeout
             });
         return this;
     }
@@ -434,6 +435,21 @@ public sealed class ServerOptionsBuilder
     internal DeliveryPolicy Delivery { get; private set; } = new();
 
     internal int? Concurrency { get; private set; }
+
+    internal TimeSpan StreamIdleTimeout { get; private set; } = ServerRegistration.DefaultStreamIdleTimeout;
+
+    /// <summary>
+    /// Sets how long a stream waits for its consumer to take a further item before it is closed.
+    /// The default is 30 seconds. Native servers such as gRPC ignore it.
+    /// </summary>
+    /// <param name="timeout">The time a consumer may take for half a buffer of items.</param>
+    /// <returns>This builder.</returns>
+    public ServerOptionsBuilder WithStreamIdleTimeout(TimeSpan timeout)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(timeout, TimeSpan.Zero);
+        StreamIdleTimeout = timeout;
+        return this;
+    }
 
     /// <summary>
     /// Sets how many messages of each channel of this contract are handled at once. The default is

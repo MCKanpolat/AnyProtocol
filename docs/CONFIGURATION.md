@@ -43,6 +43,7 @@ The configuration section overrides only protocol selections; serializers, trans
 | Event consumer group | `null` |
 | Required ordering | `TransportOrdering.None` |
 | `ServerOptionsBuilder.WithConcurrency` | 8 per channel; 1 with `PerChannel` ordering |
+| `ServerOptionsBuilder.WithStreamIdleTimeout` | 30 seconds; see [streaming](TRANSPORT_SEMANTICS.md#streaming-and-backpressure) |
 | `EventOptionsBuilder.WithConcurrency` | 1 per handler |
 | `SubscriptionOptions.MaxConcurrency` (transport SPI) | 1 |
 | `SubscriptionOptions.ConsumerGroup` | `null` |

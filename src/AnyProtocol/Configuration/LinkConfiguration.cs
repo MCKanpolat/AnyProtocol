@@ -584,6 +584,15 @@ public sealed record ServerRegistration(
     IReadOnlyList<ProtocolKey> Protocols)
     : ContractRegistration(ContractType)
 {
+    /// <summary>The default of <see cref="StreamIdleTimeout"/>.</summary>
+    public static readonly TimeSpan DefaultStreamIdleTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Gets how long a stream of this service waits for its consumer to take a further item
+    /// before it is closed. Native servers such as gRPC ignore it.
+    /// </summary>
+    public TimeSpan StreamIdleTimeout { get; init; } = DefaultStreamIdleTimeout;
+
     /// <summary>
     /// Initializes a new instance of the ServerRegistration class.
     /// </summary>

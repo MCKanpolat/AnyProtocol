@@ -65,6 +65,8 @@ public static class AnyProtocolLogEvents
     public const int ForcedShutdownCancellation = 1605;
     /// <summary>A reply without a request identifier was dropped.</summary>
     public const int ReplyDiscarded = 1606;
+    /// <summary>A stream was closed because its consumer took no further item in time.</summary>
+    public const int StreamAbandoned = 1607;
     /// <summary>
     /// The ZeroMQ socket loop failed value.
     /// </summary>

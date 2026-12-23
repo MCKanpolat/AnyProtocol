@@ -112,9 +112,9 @@ public sealed class KafkaMessagingProtocol :
         cancellationToken.ThrowIfCancellationRequested();
 
         var topic = GetTopic(channel);
-        // A private topic belongs to the client that listens on it. Creating it here would bring
-        // back the topic of a client that is already gone.
-        if (!ReservedChannels.IsPrivateToClient(channel))
+        // A private topic belongs to the instance that listens on it. Creating it here would bring
+        // back the topic of an instance that is already gone.
+        if (!ReservedChannels.IsPrivateToInstance(channel))
         {
             await EnsureTopicAsync(topic, replyTopic: false, cancellationToken).ConfigureAwait(false);
         }
@@ -150,7 +150,7 @@ public sealed class KafkaMessagingProtocol :
         }
 
         var topic = GetTopic(channel);
-        var replyTopic = ReservedChannels.IsPrivateToClient(channel);
+        var replyTopic = ReservedChannels.IsPrivateToInstance(channel);
         await EnsureTopicAsync(topic, replyTopic, cancellationToken).ConfigureAwait(false);
         if (replyTopic && !_options.AutoCreateTopics)
         {
@@ -172,7 +172,7 @@ public sealed class KafkaMessagingProtocol :
 
         var group = ungrouped
             ? $"{_options.ClientId}.{SanitizeGroup(channel)}.{Guid.NewGuid():N}"
-            : options.ConsumerGroup;
+            : options.ConsumerGroup!;
         var id = Guid.NewGuid();
         var subscription = new KafkaSubscription(
             this,

@@ -81,6 +81,8 @@ public static class AnyProtocolDiagnostics
     public const string PayloadFailuresName = "anyprotocol.payload.failures";
     /// <summary>The age of a stored payload when hydrated.</summary>
     public const string PayloadAgeName = "anyprotocol.payload.age";
+    /// <summary>The number of streams closed because their consumer took no further item.</summary>
+    public const string AbandonedStreamsName = "anyprotocol.messaging.streams.abandoned";
 
     /// <summary>
     /// Performs the activity source operation.
@@ -127,6 +129,8 @@ public static class AnyProtocolDiagnostics
         Meter.CreateHistogram<double>(PayloadStoreDurationName, "s");
     private static readonly Counter<long> PayloadFailures =
         Meter.CreateCounter<long>(PayloadFailuresName, "{failure}");
+    private static readonly Counter<long> AbandonedStreams =
+        Meter.CreateCounter<long>(AbandonedStreamsName, "{stream}");
     private static readonly Histogram<double> PayloadAge =
         Meter.CreateHistogram<double>(PayloadAgeName, "s");
 
@@ -240,6 +244,11 @@ public static class AnyProtocolDiagnostics
 
     internal static void RecordDiscarded(string contract, string? method, string transportName)
         => Discarded.Add(1, DiagnosticTags.Create(contract, method, transportName, "event", "fault"));
+
+    internal static void RecordStreamAbandoned(string contract, string? method, string transportName)
+        => AbandonedStreams.Add(
+            1,
+            DiagnosticTags.Create(contract, method, transportName, "stream", "fault"));
 
     internal static void RecordExpired(string contract, string? method, string transportName)
         => Expired.Add(1, DiagnosticTags.Create(contract, method, transportName, "request", "expired"));

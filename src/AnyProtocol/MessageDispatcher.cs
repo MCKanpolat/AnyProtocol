@@ -33,6 +33,7 @@ public sealed class MessageDispatcher
     /// <param name="logWriterFactory">The logging writer factory.</param>
     /// <param name="payloadMaterializer">The optional inbound payload processor.</param>
     /// <param name="payloadOffloader">The optional outbound payload processor.</param>
+    /// <param name="deadlineTolerance">The allowed difference between the clocks of the hosts.</param>
     public MessageDispatcher(
         IDependencyResolverFactory resolverFactory,
         IMessageSerializer serializer,
@@ -350,4 +351,16 @@ public sealed class MessageDispatcher
             stopRetrying,
             cancellationToken);
     }
+
+    internal string CreateStreamControlChannel() => _streamDispatcher.CreateControlChannel();
+
+    internal TransportEnvelope CreateStreamOpened(TransportEnvelope request)
+        => _streamDispatcher.CreateOpened(request);
+
+    internal ValueTask<TransportEnvelope> CreateStreamFaultAsync(
+        TransportEnvelope request,
+        ContractMethodDescriptor method,
+        Exception exception,
+        CancellationToken cancellationToken)
+        => _faultMessageSender.CreateStreamFaultAsync(request, method, exception, cancellationToken);
 }

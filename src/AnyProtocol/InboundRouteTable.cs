@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using AnyProtocol.Abstraction;
 using AnyProtocol.Configuration;
 using AnyProtocol.Protocol.Abstraction;
 
@@ -99,6 +100,9 @@ internal sealed class InboundRpcSubscriptionPlan(
     int concurrency)
 {
     public int Concurrency { get; } = concurrency;
+
+    public bool ServesStreams { get; } =
+        routes.Values.Any(static route => route.Method.Operation == ContractOperation.Stream);
 
     public ProtocolKey Protocol { get; } = protocol;
 
