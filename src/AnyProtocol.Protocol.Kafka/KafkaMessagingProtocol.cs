@@ -150,7 +150,8 @@ public sealed class KafkaMessagingProtocol :
             topic,
             group,
             handler,
-            options.MaxConcurrency,
+            await GetWorkerCountAsync(topic, options.MaxConcurrency, cancellationToken)
+                .ConfigureAwait(false),
             replyTopic);
         if (!_subscriptions.TryAdd(id, subscription))
         {
@@ -302,6 +303,36 @@ public sealed class KafkaMessagingProtocol :
                 },
                 cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    // A consumer beyond the partition count would never receive anything.
+    private async Task<int> GetWorkerCountAsync(
+        string topic,
+        int maxConcurrency,
+        CancellationToken cancellationToken)
+    {
+        if (maxConcurrency == 1)
+        {
+            return 1;
+        }
+
+        try
+        {
+            var metadata = await Task
+                .Run(
+                    () => _admin.GetMetadata(topic, _options.SubscriptionStartupTimeout),
+                    cancellationToken)
+                .WaitAsync(cancellationToken)
+                .ConfigureAwait(false);
+            var partitions = metadata.Topics
+                .FirstOrDefault(candidate => candidate.Topic == topic)?.Partitions.Count ?? 0;
+            return partitions > 0 ? Math.Min(maxConcurrency, partitions) : maxConcurrency;
+        }
+        catch (KafkaException)
+        {
+            // The partition count is unknown. Idle consumers are harmless.
+            return maxConcurrency;
+        }
     }
 
     private async Task EnsureTopicAsync(

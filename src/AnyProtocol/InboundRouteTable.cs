@@ -51,6 +51,12 @@ internal sealed class InboundRouteTable
                             throw new InvalidOperationException(
                                 $"Transport '{key.Protocol}' does not implement " +
                                 $"{nameof(ISendTransport)}.");
+        // Validation guarantees that the registrations of a channel do not disagree.
+        var concurrency = entries
+            .Select(static entry => ConcurrencyDefaults.Stated(
+                entry.Route.Registration.Concurrency,
+                entry.Route.Registration.RequiredOrdering))
+            .FirstOrDefault(static value => value is not null) ?? ConcurrencyDefaults.Rpc;
         var routes = entries
             .Select(static entry => entry.Route)
             .ToFrozenDictionary(
@@ -63,7 +69,8 @@ internal sealed class InboundRouteTable
             transport,
             subscriptionTransport,
             sendTransport,
-            routes);
+            routes,
+            concurrency);
     }
 
     private static InboundEventSubscriptionPlan CreateEventSubscription(
@@ -74,7 +81,11 @@ internal sealed class InboundRouteTable
                                     throw new InvalidOperationException(
                                         $"Transport '{plan.Registration.Protocol}' does not implement " +
                                         $"{nameof(ISubscriptionTransport)}.");
-        return new InboundEventSubscriptionPlan(plan, transport, subscriptionTransport);
+        return new InboundEventSubscriptionPlan(
+            plan,
+            transport,
+            subscriptionTransport,
+            plan.Registration.Concurrency ?? ConcurrencyDefaults.Event);
     }
 }
 
@@ -84,8 +95,11 @@ internal sealed class InboundRpcSubscriptionPlan(
     IMessagingProtocol transport,
     ISubscriptionTransport subscriptionTransport,
     ISendTransport sendTransport,
-    FrozenDictionary<InboundRouteKey, ServerRoutePlan> routes)
+    FrozenDictionary<InboundRouteKey, ServerRoutePlan> routes,
+    int concurrency)
 {
+    public int Concurrency { get; } = concurrency;
+
     public ProtocolKey Protocol { get; } = protocol;
 
     public string Channel { get; } = channel;
@@ -115,6 +129,7 @@ internal sealed class InboundRpcSubscriptionPlan(
 internal sealed record InboundEventSubscriptionPlan(
     EventPlan Plan,
     IMessagingProtocol Transport,
-    ISubscriptionTransport SubscriptionTransport);
+    ISubscriptionTransport SubscriptionTransport,
+    int Concurrency);
 
 internal readonly record struct InboundRouteKey(string ContractName, string MethodName);

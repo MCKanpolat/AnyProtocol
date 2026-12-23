@@ -20,7 +20,7 @@ All unspecified `TransportSemantics` Boolean properties are `false`.
 - **At most once** means AnyProtocol does not redeliver after a failed accepted send. Loss remains possible on process, connection, or peer failure.
 - **Kafka at least once** uses producer idempotence and `Acks.All`, disables consumer auto-commit/offset-store, and stores offsets after successful handling. Handler re-execution remains possible.
 - **RabbitMQ at least once** uses persistent mandatory confirmed publishing, manual acknowledgements, and a durable dead-letter exchange. Handler re-execution remains possible.
-- **Per channel** applies to the transport's send path; concurrent handlers (`MaxConcurrency > 1`) can complete out of order.
+- **Per channel** applies to the transport's send path; concurrent handlers (`WithConcurrency` above 1) can complete out of order. RPC subscriptions default to 8 and events to 1.
 - **Per partition** is Kafka's boundary. `[PartitionKey]` is supported only by Kafka and is required on every operation when `RequireOrdering(PerPartition)` is configured.
 - Volatile transports do not survive process restart. Kafka durability still depends on broker replication, retention, acknowledgements, and topic configuration.
 
@@ -34,9 +34,9 @@ One owner decides. A transport acknowledges a delivery when its handler returns 
 
 InMemory and ZeroMQ deliver ungrouped subscriptions to every subscriber. Subscribers with the same non-null `ConsumerGroup` compete, with one group member selected per message.
 
-Kafka creates a unique group when `ConsumerGroup` is null, producing fan-out across subscriptions. An explicit shared group delegates competition and partition assignment to Kafka. `MaxConcurrency` defaults to one and creates multiple workers for a subscription.
+Kafka creates a unique group when `ConsumerGroup` is null, producing fan-out across subscriptions. An explicit shared group delegates competition and partition assignment to Kafka. `SubscriptionOptions.MaxConcurrency` creates that many consumers for a subscription, up to the topic's partition count.
 
-RabbitMQ uses a server-named exclusive auto-delete queue for a null group, so each subscription receives a copy. A named group maps to one stable durable queue, so its consumers compete. Prefetch bounds unacknowledged delivery; `MaxConcurrency > 1` can complete messages out of order.
+RabbitMQ uses a server-named exclusive auto-delete queue for a null group, so each subscription receives a copy. A named group maps to one stable durable queue, so its consumers compete. Prefetch bounds unacknowledged delivery; concurrency above 1 can complete messages out of order.
 
 REST and gRPC server transports dispatch mapped requests and do not expose subscriptions, fan-out, or consumer groups.
 

@@ -275,12 +275,12 @@ public abstract class BusConformanceTests
         }
     }
 
-    [SkippableFact(Skip = "Bilinen açık: PR-10")]
+    [SkippableFact]
     public async Task Configured_concurrency_is_honored()
     {
         const int concurrency = 4;
         await using var topology = CreateTopology(new BusTopologySettings { Partitions = concurrency });
-        await using var hosts = await EventHosts.StartAsync(topology);
+        await using var hosts = await EventHosts.StartAsync(topology, eventConcurrency: concurrency);
         var probe = hosts.Consumer.Probe;
         var active = 0;
         var saturated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -496,12 +496,16 @@ public abstract class BusConformanceTests
             BusTopology topology,
             Func<IMessagingProtocol, IMessagingProtocol>? wrap = null,
             Action<LinkBuilder>? configure = null,
-            Action<IServiceCollection>? configureServices = null)
+            Action<IServiceCollection>? configureServices = null,
+            int eventConcurrency = 1)
         {
             void Link(LinkBuilder link)
             {
                 link.AddEventHandler<BusEvent, BusEventHandler>(
-                    options => options.UseTransport("bus").ConsumerGroup("workers"));
+                    options => options
+                        .UseTransport("bus")
+                        .ConsumerGroup("workers")
+                        .WithConcurrency(eventConcurrency));
                 configure?.Invoke(link);
             }
 

@@ -50,7 +50,8 @@ internal sealed class InboundSubscriptionHost
                             drainingToken),
                         new SubscriptionOptions
                         {
-                            ConsumerGroup = $"anyprotocol.rpc.{subscriptionPlan.Channel}"
+                            ConsumerGroup = $"anyprotocol.rpc.{subscriptionPlan.Channel}",
+                            MaxConcurrency = subscriptionPlan.Concurrency
                         },
                         startupCancellation)
                     .ConfigureAwait(false);
@@ -72,7 +73,8 @@ internal sealed class InboundSubscriptionHost
                         {
                             ConsumerGroup = registration.ConsumerGroup is null
                                 ? null
-                                : $"{registration.ConsumerGroup}:{registration.EventType.FullName}"
+                                : $"{registration.ConsumerGroup}:{registration.EventType.FullName}",
+                            MaxConcurrency = subscriptionPlan.Concurrency
                         },
                         startupCancellation)
                     .ConfigureAwait(false);

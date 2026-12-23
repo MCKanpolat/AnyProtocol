@@ -68,7 +68,7 @@ Dead-letter metadata includes the source channel, exception type, generic `Handl
 | `NetworkRecoveryInterval` | 5 seconds |
 | `ShutdownTimeout` | 10 seconds |
 
-`SubscriptionOptions.MaxConcurrency` controls asynchronous handlers per subscription. `PrefetchCount` bounds unacknowledged messages on its channel. Start with prefetch near handler concurrency and tune from observed latency, broker memory, and handler duration.
+`WithConcurrency` on the server or event registration controls asynchronous handlers per subscription (8 for RPC, 1 for events). `PrefetchCount` bounds unacknowledged messages on its channel. Start with prefetch near handler concurrency and tune from observed latency, broker memory, and handler duration.
 
 ## TLS, identity, and permissions
 
@@ -86,7 +86,7 @@ On shutdown, AnyProtocol cancels and disposes subscriptions before closing the p
 
 - **Unroutable publish:** ensure a queue is bound for the channel before sending, or start the consumer first.
 - **Repeated delivery:** expected under at-least-once semantics; make handlers idempotent and add application deduplication where required.
-- **No parallelism:** increase `SubscriptionOptions.MaxConcurrency`, prefetch, and worker replicas; one queue still delivers each message to one consumer.
+- **No parallelism:** increase `WithConcurrency`, `PrefetchCount`, and worker replicas; one queue still delivers each message to one consumer.
 - **Messages in DLQ:** inspect `cl-dead-letter-source`, `cl-dead-letter-error-type`, and `cl-dead-letter-attempts`; keep body access restricted.
 - **Not ready:** verify URI reachability, TLS trust, virtual-host permissions, exchange policy, and broker health without printing the URI.
 - **Slow confirms:** inspect broker disk alarms, quorum/policy configuration, network latency, and publisher throughput. The current publisher channel intentionally serializes confirmed sends.

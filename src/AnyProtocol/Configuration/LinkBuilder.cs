@@ -137,7 +137,8 @@ public sealed class LinkBuilder
             {
                 ConfigurationKey = configurationKey,
                 RequiredOrdering = options.RequiredOrdering,
-                Delivery = options.Delivery
+                Delivery = options.Delivery,
+                Concurrency = options.Concurrency
             });
         return this;
     }
@@ -223,7 +224,8 @@ public sealed class LinkBuilder
                 options.ConsumerGroupName)
             {
                 RequiredOrdering = options.RequiredOrdering,
-                Delivery = options.Delivery
+                Delivery = options.Delivery,
+                Concurrency = options.Concurrency
             });
         return this;
     }
@@ -378,6 +380,21 @@ public sealed class ServerOptionsBuilder
 
     internal DeliveryPolicy Delivery { get; private set; } = new();
 
+    internal int? Concurrency { get; private set; }
+
+    /// <summary>
+    /// Sets how many messages of each channel of this contract are handled at once. The default is
+    /// 8, or 1 when per-channel ordering is required. Native servers such as REST ignore it.
+    /// </summary>
+    /// <param name="concurrency">The number of concurrent handlers per channel.</param>
+    /// <returns>This builder.</returns>
+    public ServerOptionsBuilder WithConcurrency(int concurrency)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(concurrency);
+        Concurrency = concurrency;
+        return this;
+    }
+
     /// <summary>Sets what happens when the handler of a one-way method fails.</summary>
     /// <param name="policy">The retry and dead-letter policy.</param>
     /// <returns>This builder.</returns>
@@ -448,6 +465,20 @@ public sealed class EventOptionsBuilder(string defaultChannel)
     internal TransportOrdering RequiredOrdering { get; private set; }
 
     internal DeliveryPolicy Delivery { get; private set; } = new();
+
+    internal int? Concurrency { get; private set; }
+
+    /// <summary>
+    /// Sets how many events are handled at once by this handler. The default is 1.
+    /// </summary>
+    /// <param name="concurrency">The number of concurrent handlers.</param>
+    /// <returns>This builder.</returns>
+    public EventOptionsBuilder WithConcurrency(int concurrency)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(concurrency);
+        Concurrency = concurrency;
+        return this;
+    }
 
     /// <summary>Sets what happens when the event handler fails.</summary>
     /// <param name="policy">The retry and dead-letter policy.</param>
