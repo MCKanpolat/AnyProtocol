@@ -81,6 +81,11 @@ public static class HeaderNames
     /// The deadline value.
     /// </summary>
     public const string Deadline = "cl-deadline";
+    /// <summary>
+    /// The identifier of one request attempt. Replies copy it, and it alone matches a reply to
+    /// its request.
+    /// </summary>
+    public const string RequestId = "cl-request-id";
     /// <summary>The wait in milliseconds a server asked for before the next attempt.</summary>
     public const string RetryAfter = "cl-retry-after";
     /// <summary>The payload delivery mode.</summary>

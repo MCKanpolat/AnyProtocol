@@ -63,6 +63,8 @@ public static class AnyProtocolLogEvents
     /// The forced shutdown cancellation value.
     /// </summary>
     public const int ForcedShutdownCancellation = 1605;
+    /// <summary>A reply without a request identifier was dropped.</summary>
+    public const int ReplyDiscarded = 1606;
     /// <summary>
     /// The ZeroMQ socket loop failed value.
     /// </summary>

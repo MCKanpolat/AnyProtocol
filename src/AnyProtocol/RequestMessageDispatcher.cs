@@ -69,10 +69,6 @@ internal sealed class RequestMessageDispatcher
         {
             throw;
         }
-        catch (AbandonedRequestException) when (transport is ISubscriptionTransport)
-        {
-            // The caller gave up. A late reply could only be taken for the answer of a newer attempt.
-        }
         catch (Exception exception)
         {
             await _faultMessageSender.SendAsync(envelope, method, transport, exception, cancellationToken)

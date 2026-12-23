@@ -119,6 +119,7 @@ RabbitMQ contributes `Ready` only while its connection, channel, and exchange ar
 | 1603 | `RoutingFailed` | `InboundMessageRouter` / Warning or Error |
 | 1604 | `StreamDeliveryFailed` | `InboundMessageRouter` / Error |
 | 1605 | `ForcedShutdownCancellation` | `AnyProtocolBus` / Warning |
+| 1606 | `ReplyDiscarded` | Emulated request/reply and streaming / Warning |
 | 1700 | `ZeroMqSocketLoopFailed` | `ZeroMqMessagingProtocol` / Error |
 | 1701 | `ZeroMqDecodeFailed` | `ZeroMqMessagingProtocol` / Error |
 | 1702 | `ZeroMqHandlerFailed` | `ZeroMqMessagingProtocol` / Error |

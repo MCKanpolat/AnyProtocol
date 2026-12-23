@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using AnyProtocol.Abstraction;
+using AnyProtocol.Logging.Abstraction;
 using AnyProtocol.Protocol.Abstraction;
 using AnyProtocol.Services;
 
@@ -23,6 +24,7 @@ public sealed class StreamEngine : IAsyncDisposable
 
     private readonly IMessagingProtocol _transport;
     private readonly IMessageEnvelopeFactory _envelopeFactory;
+    private readonly ILogWriter _logger;
     private readonly int _capacity;
     private readonly ConcurrentDictionary<string, Channel<TransportEnvelope>> _pending = new();
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
@@ -37,11 +39,15 @@ public sealed class StreamEngine : IAsyncDisposable
     /// <param name="transport">The transport.</param>
     /// <param name="capacity">The capacity.</param>
     /// <param name="envelopeFactory">The message metadata factory.</param>
+    /// <param name="logWriterFactory">The logging writer factory.</param>
     public StreamEngine(
         IMessagingProtocol transport,
         int capacity = 32,
-        IMessageEnvelopeFactory? envelopeFactory = null)
+        IMessageEnvelopeFactory? envelopeFactory = null,
+        ILogWriterFactory? logWriterFactory = null)
     {
+        _logger = (logWriterFactory ?? NullLogWriterFactory.Instance)
+            .CreateLogWriter(nameof(StreamEngine));
         _transport = transport ?? throw new ArgumentNullException(nameof(transport));
         if (capacity <= 0)
         {
@@ -87,6 +93,8 @@ public sealed class StreamEngine : IAsyncDisposable
         {
             headers[HeaderNames.CorrelationId] = messageId;
         }
+        var requestId = _envelopeFactory.CreateMessageId();
+        headers[HeaderNames.RequestId] = requestId;
         var responses = Channel.CreateBounded<TransportEnvelope>(
             new BoundedChannelOptions(_capacity)
             {
@@ -104,7 +112,7 @@ public sealed class StreamEngine : IAsyncDisposable
 
         try
         {
-            await StartAndRegisterAsync(messageId, responses, operationCancellation.Token)
+            await StartAndRegisterAsync(requestId, responses, operationCancellation.Token)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -183,7 +191,7 @@ public sealed class StreamEngine : IAsyncDisposable
                     if (!long.TryParse(rawSequence, out var sequence) || sequence != expectedSequence)
                     {
                         throw new InvalidDataException(
-                            $"Stream '{messageId}' expected sequence {expectedSequence}, " +
+                            $"Stream '{requestId}' expected sequence {expectedSequence}, " +
                             $"but received '{rawSequence ?? "<missing>"}'.");
                     }
 
@@ -199,7 +207,7 @@ public sealed class StreamEngine : IAsyncDisposable
         }
         finally
         {
-            if (_pending.TryRemove(messageId, out var pending))
+            if (_pending.TryRemove(requestId, out var pending))
             {
                 pending.Writer.TryComplete();
             }
@@ -246,7 +254,7 @@ public sealed class StreamEngine : IAsyncDisposable
     private EngineState State => (EngineState)Volatile.Read(ref _state);
 
     private async ValueTask StartAndRegisterAsync(
-        string messageId,
+        string requestId,
         Channel<TransportEnvelope> responses,
         CancellationToken cancellationToken)
     {
@@ -282,9 +290,9 @@ public sealed class StreamEngine : IAsyncDisposable
                 throw new InvalidOperationException($"Stream engine is {State}.");
             }
 
-            if (!_pending.TryAdd(messageId, responses))
+            if (!_pending.TryAdd(requestId, responses))
             {
-                throw new InvalidOperationException($"A stream with id '{messageId}' is already pending.");
+                throw new InvalidOperationException($"A stream with id '{requestId}' is already pending.");
             }
         }
         finally
@@ -302,8 +310,18 @@ public sealed class StreamEngine : IAsyncDisposable
         TransportEnvelope envelope,
         CancellationToken cancellationToken)
     {
-        var correlationId = envelope.Headers[HeaderNames.CorrelationId];
-        if (correlationId is null || !_pending.TryGetValue(correlationId, out var stream))
+        var requestId = envelope.Headers[HeaderNames.RequestId];
+        if (requestId is null)
+        {
+            _logger.LogEvent(
+                AnyProtocolLogEvents.ReplyDiscarded,
+                LogSeverity.Warning,
+                "A stream reply without a request id was dropped.",
+                null);
+            return;
+        }
+
+        if (!_pending.TryGetValue(requestId, out var stream))
         {
             return;
         }

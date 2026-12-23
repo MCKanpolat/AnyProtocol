@@ -102,7 +102,8 @@ public static class ServiceProviderExtensions
                 provider.GetRequiredService<OutboundOperationExecutor>(),
                 provider.GetRequiredService<IMessageEnvelopeFactory>(),
                 provider.GetRequiredService<LargePayloadOffloader>(),
-                provider.GetRequiredService<LargePayloadMaterializer>()));
+                provider.GetRequiredService<LargePayloadMaterializer>(),
+                provider.GetRequiredService<AnyProtocol.Logging.Abstraction.ILogWriterFactory>()));
         services.AddSingleton<IClientInvoker>(
             provider => provider.GetRequiredService<AnyProtocolClientInvoker>());
         services.AddSingleton<RuntimeLifetimeOwner>();

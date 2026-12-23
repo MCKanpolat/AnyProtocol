@@ -1,4 +1,5 @@
 using AnyProtocol.Abstraction;
+using AnyProtocol.Logging.Abstraction;
 using AnyProtocol.Protocol.Abstraction;
 using AnyProtocol.Services;
 
@@ -30,13 +31,19 @@ public sealed class RequestReplyEngine : IAsyncDisposable
     /// </summary>
     /// <param name="transport">The transport.</param>
     /// <param name="envelopeFactory">The message metadata factory.</param>
+    /// <param name="logWriterFactory">The logging writer factory.</param>
     public RequestReplyEngine(
         IMessagingProtocol transport,
-        IMessageEnvelopeFactory? envelopeFactory = null)
+        IMessageEnvelopeFactory? envelopeFactory = null,
+        ILogWriterFactory? logWriterFactory = null)
     {
         _transport = transport ?? throw new ArgumentNullException(nameof(transport));
         _envelopeFactory = envelopeFactory ?? DefaultMessageEnvelopeFactory.CreateDefault();
-        _replyInbox = new ReplyInbox(_transport, _replyChannel);
+        _replyInbox = new ReplyInbox(
+            _transport,
+            _replyChannel,
+            (logWriterFactory ?? NullLogWriterFactory.Instance)
+                .CreateLogWriter(nameof(RequestReplyEngine)));
     }
 
     /// <summary>
@@ -97,7 +104,10 @@ public sealed class RequestReplyEngine : IAsyncDisposable
         {
             headers[HeaderNames.CorrelationId] = messageId;
         }
-        var correlationId = headers[HeaderNames.CorrelationId]!;
+        // Replaced on every call: a retry is a new request, and the answer to an older one must
+        // not complete it. The application's correlation id is only carried.
+        var requestId = _envelopeFactory.CreateMessageId();
+        headers[HeaderNames.RequestId] = requestId;
         var outboundRequest = new TransportEnvelope(headers, request.Body);
 
         if (_transport is IMethodAwareRequestReplyTransport methodAwareTransport && method is not null)
@@ -147,7 +157,7 @@ public sealed class RequestReplyEngine : IAsyncDisposable
 
         try
         {
-            await _replyInbox.RegisterAsync(correlationId, completion, operationCancellation.Token)
+            await _replyInbox.RegisterAsync(requestId, completion, operationCancellation.Token)
                 .ConfigureAwait(false);
             var sendTransport = _transport as ISendTransport ??
                 throw new InvalidOperationException(
@@ -169,7 +179,7 @@ public sealed class RequestReplyEngine : IAsyncDisposable
         }
         finally
         {
-            _replyInbox.Unregister(correlationId, completion);
+            _replyInbox.Unregister(requestId, completion);
         }
     }
 

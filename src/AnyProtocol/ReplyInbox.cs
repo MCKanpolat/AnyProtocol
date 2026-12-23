@@ -1,11 +1,12 @@
 using System.Collections.Concurrent;
 using AnyProtocol.Abstraction;
+using AnyProtocol.Logging.Abstraction;
 using AnyProtocol.Protocol.Abstraction;
 
 namespace AnyProtocol;
 
 /// <summary>
-/// Routes unary emulated replies to the operation that registered their correlation identifier.
+/// Routes unary emulated replies to the operation that registered their request identifier.
 /// </summary>
 internal sealed class ReplyInbox : IAsyncDisposable
 {
@@ -20,13 +21,15 @@ internal sealed class ReplyInbox : IAsyncDisposable
 
     private readonly IMessagingProtocol _transport;
     private readonly string _replyChannel;
+    private readonly ILogWriter? _logger;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<TransportEnvelope>> _pending = new();
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private ITransportSubscription? _subscription;
     private int _state;
 
-    public ReplyInbox(IMessagingProtocol transport, string replyChannel)
+    public ReplyInbox(IMessagingProtocol transport, string replyChannel, ILogWriter? logger = null)
     {
+        _logger = logger;
         _transport = transport ?? throw new ArgumentNullException(nameof(transport));
         _replyChannel = string.IsNullOrWhiteSpace(replyChannel)
             ? throw new ArgumentException("A reply channel is required.", nameof(replyChannel))
@@ -34,12 +37,29 @@ internal sealed class ReplyInbox : IAsyncDisposable
     }
 
     public async ValueTask RegisterAsync(
-        string correlationId,
+        string requestId,
         TaskCompletionSource<TransportEnvelope> completion,
         CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(correlationId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(requestId);
         ArgumentNullException.ThrowIfNull(completion);
+
+        // Every request passes here, so a started inbox takes no lock.
+        if (State == InboxState.Started)
+        {
+            Add(requestId, completion);
+
+            // Disposal fails what it finds pending. A registration that it may have missed sees
+            // the new state: both sides publish their write before they read the other's.
+            Interlocked.MemoryBarrier();
+            if (State != InboxState.Started)
+            {
+                Unregister(requestId, completion);
+                throw new ObjectDisposedException(nameof(ReplyInbox));
+            }
+
+            return;
+        }
 
         await _lifecycleLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -73,11 +93,7 @@ internal sealed class ReplyInbox : IAsyncDisposable
                 throw new InvalidOperationException($"Reply inbox is {State}.");
             }
 
-            if (!_pending.TryAdd(correlationId, completion))
-            {
-                throw new InvalidOperationException(
-                    $"A request with correlation id '{correlationId}' is already pending.");
-            }
+            Add(requestId, completion);
         }
         finally
         {
@@ -85,14 +101,22 @@ internal sealed class ReplyInbox : IAsyncDisposable
         }
     }
 
-    public void Unregister(string correlationId, TaskCompletionSource<TransportEnvelope> completion)
+    private void Add(string requestId, TaskCompletionSource<TransportEnvelope> completion)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(correlationId);
+        if (!_pending.TryAdd(requestId, completion))
+        {
+            throw new InvalidOperationException($"A request with id '{requestId}' is already pending.");
+        }
+    }
+
+    public void Unregister(string requestId, TaskCompletionSource<TransportEnvelope> completion)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(requestId);
         ArgumentNullException.ThrowIfNull(completion);
 
         ((ICollection<KeyValuePair<string, TaskCompletionSource<TransportEnvelope>>>)_pending)
             .Remove(new KeyValuePair<string, TaskCompletionSource<TransportEnvelope>>(
-                correlationId,
+                requestId,
                 completion));
     }
 
@@ -106,7 +130,7 @@ internal sealed class ReplyInbox : IAsyncDisposable
                 return;
             }
 
-            Volatile.Write(ref _state, (int)InboxState.Disposing);
+            Interlocked.Exchange(ref _state, (int)InboxState.Disposing);
             var disposedException = new ObjectDisposedException(nameof(ReplyInbox));
             foreach (var completion in _pending.Values)
             {
@@ -137,8 +161,16 @@ internal sealed class ReplyInbox : IAsyncDisposable
 
     private ValueTask HandleReplyAsync(TransportEnvelope envelope, CancellationToken cancellationToken)
     {
-        var correlationId = envelope.Headers[HeaderNames.CorrelationId];
-        if (correlationId is not null && _pending.TryGetValue(correlationId, out var completion))
+        var requestId = envelope.Headers[HeaderNames.RequestId];
+        if (requestId is null)
+        {
+            _logger?.LogEvent(
+                AnyProtocolLogEvents.ReplyDiscarded,
+                LogSeverity.Warning,
+                "A reply without a request id was dropped.",
+                null);
+        }
+        else if (_pending.TryGetValue(requestId, out var completion))
         {
             completion.TrySetResult(envelope);
         }

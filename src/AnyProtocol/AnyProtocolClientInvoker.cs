@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using AnyProtocol.Abstraction;
+using AnyProtocol.Logging.Abstraction;
 using AnyProtocol.Configuration;
 using AnyProtocol.DependencyInjection.Abstraction;
 using AnyProtocol.Protocol.Abstraction;
@@ -17,6 +18,7 @@ namespace AnyProtocol;
 public sealed class AnyProtocolClientInvoker : IClientInvoker, IAsyncDisposable
 {
     private const string ContentType = "application/x-anyprotocol";
+    private readonly ILogWriterFactory _logWriterFactory;
     private readonly TransportRegistry _transports;
     private readonly IMessageSerializer _serializer;
     private readonly IReadOnlyDictionary<Type, ClientRegistration> _registrations;
@@ -39,6 +41,7 @@ public sealed class AnyProtocolClientInvoker : IClientInvoker, IAsyncDisposable
     /// <param name="envelopeFactory">The message metadata factory.</param>
     /// <param name="payloadOffloader">The optional outbound payload processor.</param>
     /// <param name="payloadMaterializer">The optional inbound payload processor.</param>
+    /// <param name="logWriterFactory">The logging writer factory.</param>
     public AnyProtocolClientInvoker(
         TransportRegistry transports,
         IMessageSerializer serializer,
@@ -46,8 +49,10 @@ public sealed class AnyProtocolClientInvoker : IClientInvoker, IAsyncDisposable
         OutboundOperationExecutor executor,
         IMessageEnvelopeFactory? envelopeFactory = null,
         LargePayloadOffloader? payloadOffloader = null,
-        LargePayloadMaterializer? payloadMaterializer = null)
+        LargePayloadMaterializer? payloadMaterializer = null,
+        ILogWriterFactory? logWriterFactory = null)
     {
+        _logWriterFactory = logWriterFactory ?? NullLogWriterFactory.Instance;
         _transports = transports ?? throw new ArgumentNullException(nameof(transports));
         _serializer = serializer ?? throw new ArgumentNullException(nameof(serializer));
         _registrations = registrations.ToDictionary(registration => registration.ContractType);
@@ -304,7 +309,10 @@ public sealed class AnyProtocolClientInvoker : IClientInvoker, IAsyncDisposable
             ? streamingTransport.StreamAsync(method.Channel, envelope, context.CancellationToken)
             : _streamEngines.GetOrAdd(
                     transport,
-                    value => new StreamEngine(value, envelopeFactory: _envelopeFactory))
+                    value => new StreamEngine(
+                        value,
+                        envelopeFactory: _envelopeFactory,
+                        logWriterFactory: _logWriterFactory))
                 .StreamAsync(method.Channel, envelope, registration.Timeout, context.CancellationToken);
         await foreach (var response in responses.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
@@ -355,7 +363,7 @@ public sealed class AnyProtocolClientInvoker : IClientInvoker, IAsyncDisposable
 
         var engine = _engines.GetOrAdd(
             transport,
-            value => new RequestReplyEngine(value, _envelopeFactory));
+            value => new RequestReplyEngine(value, _envelopeFactory, _logWriterFactory));
         var retry = new RetryFilter(
             new RetryOptions
             {

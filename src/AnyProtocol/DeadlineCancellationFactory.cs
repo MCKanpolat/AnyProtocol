@@ -42,10 +42,10 @@ internal sealed class DeadlineCancellationFactory
     }
 
     /// <summary>Records that the deadline passed while the handler ran.</summary>
-    public AbandonedRequestException Abandon(ContractMethodDescriptor method, string transportName)
+    public AnyProtocolFaultException Abandon(ContractMethodDescriptor method, string transportName)
     {
         Report(method, transportName, "Request '{0}.{1}' passed its deadline while it was handled.");
-        return new AbandonedRequestException(CreateFault());
+        return new AnyProtocolFaultException(CreateFault());
     }
 
     private void Report(ContractMethodDescriptor method, string transportName, string message)
@@ -82,6 +82,3 @@ internal sealed class DeadlineCancellationFactory
             ? deadline - _envelopeFactory.GetUtcNow() + _tolerance
             : null;
 }
-
-/// <summary>A handler that was canceled because the caller of its request stopped waiting.</summary>
-internal sealed class AbandonedRequestException(FaultMessage fault) : AnyProtocolFaultException(fault);
