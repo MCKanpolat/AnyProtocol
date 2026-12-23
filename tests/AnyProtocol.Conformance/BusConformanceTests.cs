@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using AnyProtocol.Abstraction;
+using AnyProtocol.Authorization.Abstraction;
 using AnyProtocol.Configuration;
 using AnyProtocol.Protocol.Abstraction;
 using AnyProtocol.Serializer.TextJson;
@@ -24,6 +25,52 @@ public abstract class BusConformanceTests
     protected virtual TimeSpan LongHandlerDuration => TimeSpan.FromSeconds(1);
 
     protected abstract BusTopology CreateTopology(BusTopologySettings settings);
+
+    [SkippableFact]
+    public async Task Caller_is_authorized_by_its_token_before_the_request_is_read()
+    {
+        await using var topology = CreateTopology(new BusTopologySettings());
+        using var serializer = new CountingSerializer();
+        await using var server = await BusHost.StartAsync(
+            topology.CreateServerTransport(),
+            link =>
+            {
+                link.UseSerializer(serializer);
+                link.AddServer<IProtectedBusService, ProtectedBusService>(
+                    options => options.UseTransport("bus"));
+            },
+            configureServices: services =>
+                services.AddSingleton<IAuthorizationProvider, TokenAuthorizationProvider>());
+        await using var intruder = await StartCallerAsync(topology, "forged-token");
+
+        var fault = await Assert.ThrowsAsync<AnyProtocolFaultException>(
+            () => intruder.Get<IProtectedBusService>()
+                .CallAsync(new BusRequest("denied"), default)
+                .AsTask()
+                .WaitAsync(Timeout));
+
+        Assert.Equal("permission_denied", fault.Fault.Code);
+        Assert.Equal(0, serializer.RequestReads);
+
+        await using var caller = await StartCallerAsync(topology, TokenAuthorizationProvider.ValidToken);
+        var reply = await caller.Get<IProtectedBusService>()
+            .CallAsync(new BusRequest("allowed"), default)
+            .AsTask()
+            .WaitAsync(Timeout);
+
+        Assert.Equal("allowed", reply.Id);
+        Assert.Equal(1, serializer.RequestReads);
+    }
+
+    private Task<BusHost> StartCallerAsync(BusTopology topology, string token)
+        => BusHost.StartAsync(
+            topology.CreateClientTransport(),
+            link =>
+            {
+                link.AddClientFilter(new AuthTokenFilter(new FixedTokenProvider(token)));
+                link.AddClient<IProtectedBusService>(
+                    options => options.UseTransport("bus").WithTimeout(Timeout));
+            });
 
     [SkippableFact]
     public async Task Transient_event_failure_is_retried_until_success()

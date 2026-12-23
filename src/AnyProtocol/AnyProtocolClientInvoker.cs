@@ -62,7 +62,8 @@ public sealed class AnyProtocolClientInvoker : IClientInvoker, IAsyncDisposable
         _payloadOffloader = payloadOffloader ?? new LargePayloadOffloader(null, emptyStores);
         _payloadMaterializer = payloadMaterializer ?? new LargePayloadMaterializer(
             emptyStores,
-            new DefaultDateTimeProvider());
+            new DefaultDateTimeProvider(),
+            policy: null);
         _pipeline = _executor.CreatePipeline(InvokeTransportAsync);
         _streamPreparationPipeline = _executor.CreatePipeline(
             static _ => ValueTask.CompletedTask,

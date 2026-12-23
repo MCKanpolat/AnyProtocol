@@ -66,9 +66,14 @@ public sealed class MessageDispatcher
             messageEnvelopeFactory,
             deadlineTolerance,
             logWriterFactory ?? NullLogWriterFactory.Instance);
+        _payloadMaterializer = payloadMaterializer ?? new LargePayloadMaterializer(
+            new LargePayloadStoreRegistry([]),
+            new DefaultDateTimeProvider(),
+            policy: null);
+        var preparation = new InboundPreparationFilter(serializer, _payloadMaterializer);
         _requestDispatcher = new RequestMessageDispatcher(
             resolverFactory,
-            serializer,
+            preparation,
             configuredFilters,
             handlerInvoker,
             replyMessageSender,
@@ -81,15 +86,13 @@ public sealed class MessageDispatcher
             configuredFilters,
             deadlines,
             handlerInvoker,
-            _faultMessageSender);
+            _faultMessageSender,
+            preparation);
         _eventDispatcher = new EventMessageDispatcher(
             resolverFactory,
             serializer,
             configuredFilters,
             handlerInvoker);
-        _payloadMaterializer = payloadMaterializer ?? new LargePayloadMaterializer(
-            new LargePayloadStoreRegistry([]),
-            new DefaultDateTimeProvider());
         _payloadOffloader = offloader;
     }
 
@@ -167,19 +170,15 @@ public sealed class MessageDispatcher
                         protocol?.Value ?? registration.TransportName),
                     registration.Delivery,
                     async (attempt, token) =>
-                    {
-                        var payload = await _payloadMaterializer.MaterializeAsync(attempt, token)
-                            .ConfigureAwait(false);
                         await _requestDispatcher.HandleAsync(
                                 registration,
                                 method,
-                                payload,
+                                attempt,
                                 transport,
                                 stopRetrying,
                                 token,
                                 protocol)
-                            .ConfigureAwait(false);
-                    },
+                            .ConfigureAwait(false),
                     retryInProcess,
                     stopRetrying,
                     cancellationToken)
@@ -187,27 +186,10 @@ public sealed class MessageDispatcher
             return;
         }
 
-        TransportEnvelope materialized;
-        try
-        {
-            materialized = await _payloadMaterializer.MaterializeAsync(envelope, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (LargePayloadException exception)
-        {
-            await _faultMessageSender.SendAsync(
-                    envelope,
-                    method,
-                    transport,
-                    exception,
-                    cancellationToken)
-                .ConfigureAwait(false);
-            return;
-        }
         await _requestDispatcher.DispatchAsync(
             registration,
             method,
-            materialized,
+            envelope,
             transport,
             stopRetrying,
             cancellationToken,
@@ -217,30 +199,13 @@ public sealed class MessageDispatcher
     private static bool IsOneWay(TransportEnvelope envelope)
         => envelope.Headers.Get(HeaderNames.MessageType, MessageType.Request) == MessageType.Event;
 
-    internal async ValueTask<DispatchInvocationResult> InvokeAsync(
+    internal ValueTask<DispatchInvocationResult> InvokeAsync(
         ServerRegistration registration,
         ContractMethodDescriptor method,
         TransportEnvelope envelope,
         CancellationToken cancellationToken = default,
         ProtocolKey? protocol = null)
-    {
-        TransportEnvelope materialized;
-        try
-        {
-            materialized = await _payloadMaterializer.MaterializeAsync(envelope, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (LargePayloadException exception)
-        {
-            return new DispatchInvocationResult(null, FaultMessageSender.CreateFault(exception));
-        }
-        return await _requestDispatcher.InvokeAsync(
-            registration,
-            method,
-            materialized,
-            cancellationToken,
-            protocol).ConfigureAwait(false);
-    }
+        => _requestDispatcher.InvokeAsync(registration, method, envelope, cancellationToken, protocol);
 
     /// <summary>
     /// Performs the dispatch stream async operation.
@@ -260,34 +225,11 @@ public sealed class MessageDispatcher
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default,
         ProtocolKey? protocol = null)
     {
-        TransportEnvelope? materialized = null;
-        TransportEnvelope? materializationFault = null;
-        try
-        {
-            materialized = await _payloadMaterializer.MaterializeAsync(envelope, cancellationToken)
-                .ConfigureAwait(false);
-        }
-        catch (LargePayloadException exception)
-        {
-            materializationFault = await _faultMessageSender.CreateStreamFaultAsync(
-                    envelope,
-                    method,
-                    exception,
-                    cancellationToken)
-                .ConfigureAwait(false);
-        }
-
-        if (materializationFault is not null)
-        {
-            yield return materializationFault;
-            yield break;
-        }
-
         long totalBytes = 0;
         await foreach (var item in _streamDispatcher.DispatchAsync(
             registration,
             method,
-            materialized!,
+            envelope,
             transport,
             cancellationToken,
             protocol).ConfigureAwait(false))

@@ -27,5 +27,6 @@
     <ProjectReference Include="..\..\src\AnyProtocol.Protocol.Rest\AnyProtocol.Protocol.Rest.csproj" />
     <ProjectReference Include="..\..\src\AnyProtocol.Protocol.Rest.AspNetCore\AnyProtocol.Protocol.Rest.AspNetCore.csproj" />
     <ProjectReference Include="..\..\src\AnyProtocol.Serializer.TextJson\AnyProtocol.Serializer.TextJson.csproj" />
+    <ProjectReference Include="..\AnyProtocol.Conformance\AnyProtocol.Conformance.csproj" />
   </ItemGroup>
 </Project>

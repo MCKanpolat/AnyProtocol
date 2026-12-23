@@ -28,7 +28,26 @@ Mark protected operations:
 ValueTask<Order> GetAsync(GetOrder request, CancellationToken cancellationToken);
 ```
 
-Add `AuthorizationFilter` to the server pipeline and register an `IAuthorizationProvider`. The filter passes the declared permission strings to `CheckPermissionsAsync`. Your provider is responsible for authenticating the request, locating the propagated credential/principal through application dependencies, validating issuer/audience/signature/expiry, and deciding permissions. Host startup fails with the protected operation names when either the filter or provider is missing. A denied runtime check faults with `permission_denied`.
+Register an `IAuthorizationProvider`; no filter is needed. Every call to a protected operation is checked before its body is loaded or deserialized, on every transport, so a caller without permission cannot make the server do that work:
+
+```csharp
+public sealed class TokenAuthorizationProvider(ITokenValidator tokens) : IAuthorizationProvider
+{
+    public async ValueTask<bool> CheckPermissionsAsync(
+        AuthorizationContext context,
+        CancellationToken cancellationToken)
+    {
+        var principal = await tokens.ValidateAsync(
+            context.Headers[HeaderNames.AuthToken],
+            cancellationToken);
+        return principal is not null && context.Permissions.All(principal.IsInRole);
+    }
+}
+
+builder.Services.AddScoped<IAuthorizationProvider, TokenAuthorizationProvider>();
+```
+
+`AuthorizationContext` carries the required permissions, the message headers, the contract method, and the protocol the call arrived on. The provider is resolved from the scope of the call, so a scoped service can pass the authenticated principal on to the handler. It is responsible for validating issuer, audience, signature, and expiry. Host startup fails with the protected operation names when no provider is registered. A denied check faults with `permission_denied`.
 
 ## Inbox deduplication
 

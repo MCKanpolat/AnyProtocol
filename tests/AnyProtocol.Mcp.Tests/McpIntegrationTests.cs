@@ -192,7 +192,6 @@ public sealed class McpIntegrationTests
             .UseSerializer(new TextJsonMessageSerializer())
             .AddTransport(ProtocolKey.Rest, new RestServerProtocol())
             .AddTransport(ProtocolKey.Grpc, new GrpcServerProtocol())
-            .AddServerFilter(new AuthorizationFilter())
             .AddServer<ICalculationService, CalculationService>(server => server.UseProtocols(
                 ProtocolKey.Rest,
                 ProtocolKey.Grpc,
@@ -488,7 +487,6 @@ public sealed class McpIntegrationTests
                     link.AddTransport("transport", new InMemoryMessagingProtocol());
                 }
 
-                link.AddServerFilter(new AuthorizationFilter());
                 if (serverFilter is not null)
                 {
                     link.AddServerFilter(serverFilter);
@@ -572,10 +570,10 @@ public sealed class TestAuthorizationProvider : IAuthorizationProvider
     public string[] LastPermissions { get; private set; } = [];
 
     public ValueTask<bool> CheckPermissionsAsync(
-        IEnumerable<string> permissions,
+        AuthorizationContext context,
         CancellationToken cancellationToken = default)
     {
-        LastPermissions = permissions.ToArray();
+        LastPermissions = context.Permissions.ToArray();
         return ValueTask.FromResult(IsAllowed);
     }
 }

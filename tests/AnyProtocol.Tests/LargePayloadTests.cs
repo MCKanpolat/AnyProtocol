@@ -71,7 +71,7 @@ public sealed class LargePayloadTests
         var stores = new LargePayloadStoreRegistry([store]);
         var policy = Policy();
         var offloader = new LargePayloadOffloader(policy, stores);
-        var materializer = new LargePayloadMaterializer(stores, clock);
+        var materializer = new LargePayloadMaterializer(stores, clock, Policy());
         var body = Enumerable.Range(0, 128).Select(static value => (byte)value).ToArray();
 
         var stored = await offloader.OffloadAsync(Envelope(body), CancellationToken.None);
@@ -93,7 +93,7 @@ public sealed class LargePayloadTests
         var store = new MemoryPayloadStore("payloads", clock);
         var stores = new LargePayloadStoreRegistry([store]);
         var offloader = new LargePayloadOffloader(Policy(), stores);
-        var materializer = new LargePayloadMaterializer(stores, clock);
+        var materializer = new LargePayloadMaterializer(stores, clock, Policy());
         var stored = await offloader.OffloadAsync(Envelope(new byte[128]), CancellationToken.None);
 
         store.Corrupt(stored.Headers[HeaderNames.PayloadKey]!);

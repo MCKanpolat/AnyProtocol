@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Diagnostics;
 using AnyProtocol.Abstraction;
+using AnyProtocol.Configuration;
 using AnyProtocol.Storage.Abstraction;
 
 namespace AnyProtocol;
@@ -8,7 +9,8 @@ namespace AnyProtocol;
 /// <summary>Hydrates and verifies stored-payload references before deserialization.</summary>
 public sealed class LargePayloadMaterializer(
     LargePayloadStoreRegistry stores,
-    IDateTimeProvider clock)
+    IDateTimeProvider clock,
+    LargePayloadOffloadPolicy? policy)
 {
     /// <summary>Returns inline envelopes unchanged and hydrates stored references.</summary>
     public async ValueTask<TransportEnvelope> MaterializeAsync(
@@ -27,6 +29,14 @@ public sealed class LargePayloadMaterializer(
         if (!string.Equals(mode, "stored", StringComparison.OrdinalIgnoreCase))
         {
             throw InvalidReference("The payload mode is not supported.");
+        }
+
+        // The headers come from the sender. Only a host that enabled offload loads what they name.
+        if (policy is null)
+        {
+            throw Failure(
+                LargePayloadFailureCodes.StoreNotConfigured,
+                "Stored payload references are not accepted: large-payload offload is not enabled.");
         }
 
         var storeName = Required(envelope, HeaderNames.PayloadStore);
