@@ -495,7 +495,7 @@ public abstract class BusConformanceTests
         Assert.Equal(4, observed.Count);
     }
 
-    [SkippableFact(Skip = "Bilinen açık: PR-14")]
+    [SkippableFact]
     public async Task Ungrouped_subscription_does_not_replay_history()
     {
         await using var topology = CreateTopology(new BusTopologySettings());

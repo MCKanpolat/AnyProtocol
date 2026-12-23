@@ -486,6 +486,16 @@ public sealed class ZeroMqMessagingProtocolTests
         await completed.Task.WaitAsync(TimeSpan.FromSeconds(10));
     }
 
+    [Fact]
+    public async Task A_server_can_be_restarted_on_its_endpoints_at_once()
+    {
+        var endpoints = CreateEndpoints();
+        for (var run = 0; run < 100; run++)
+        {
+            await using var server = CreateServer(endpoints);
+        }
+    }
+
     private static TransportEnvelope RequestWithReplyTo(string channel)
         => new(new MessageHeaders { [HeaderNames.ReplyTo] = channel }, new byte[] { 7 });
 
