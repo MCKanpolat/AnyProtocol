@@ -112,7 +112,8 @@ internal sealed class RuntimePlanCompiler(ContractDescriptorFactory descriptorFa
             ConfigurationKey = registration.ConfigurationKey,
             RequiredOrdering = registration.RequiredOrdering,
             Delivery = registration.Delivery,
-            Concurrency = registration.Concurrency
+            Concurrency = registration.Concurrency,
+            StreamIdleTimeout = registration.StreamIdleTimeout
         };
 
     private static EventRegistration Snapshot(EventRegistration registration)

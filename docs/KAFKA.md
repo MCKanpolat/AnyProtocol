@@ -67,14 +67,14 @@ Instances that share a consumer group divide the messages between them, and a ne
 
 ## Reply and stream topics
 
-Request/reply and streaming are emulated with topics that are private to one client instance: `{prefix}._anyprotocol.reply.{id}` and `{prefix}._anyprotocol.stream.{id}`. They have one partition and the `ReplyTopicRetention` retention, only the client creates them, and it deletes them when it stops. Deleting needs the `Delete` permission on the prefix; without it the client logs `TransportCleanupFailed`.
+Request/reply and streaming are emulated with topics that are private to one bus instance: a client's `{prefix}._anyprotocol.reply.{id}` and `{prefix}._anyprotocol.stream.{id}`, and the `{prefix}._anyprotocol.control.{id}` on which a server of streams takes their credit and cancellation. They have one partition and the `ReplyTopicRetention` retention, only their subscriber creates them, and it deletes them when it stops. Deleting needs the `Delete` permission on the prefix; without it the client logs `TransportCleanupFailed`.
 
-Because the names are new on every start, they cannot be provisioned beforehand. With `AutoCreateTopics = false` the broker must create topics on demand (`auto.create.topics.enable=true`); otherwise the first request fails with an `InvalidOperationException` that says so.
+Because the names are new on every start, they cannot be provisioned beforehand. With `AutoCreateTopics = false` the broker must create topics on demand (`auto.create.topics.enable=true`); otherwise a server of streaming contracts fails to start, and a client's first request fails, with an `InvalidOperationException` that says so.
 
 A client that crashes leaves its topics behind, and a reply that arrives after its client stopped can recreate one on a broker that creates topics on demand. Records expire with the retention, the empty topic stays. Remove leftovers while no client is running, because the pattern also matches the topics of live ones:
 
 ```shell
-kafka-topics --bootstrap-server broker:9092 --delete --topic '.*_anyprotocol\.(reply|stream)\..*'
+kafka-topics --bootstrap-server broker:9092 --delete --topic '.*_anyprotocol\.(reply|stream|control)\..*'
 ```
 
 See [Deployment](DEPLOYMENT.md) for broker networking and [Transport semantics](TRANSPORT_SEMANTICS.md) for the full guarantee matrix.

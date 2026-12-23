@@ -28,5 +28,17 @@ public enum MessageType
     /// <summary>
     /// Indicates fault.
     /// </summary>
-    Fault = 6
+    Fault = 6,
+    /// <summary>
+    /// The server accepted a stream and can be told to stop it.
+    /// </summary>
+    StreamOpened = 7,
+    /// <summary>
+    /// The consumer of a stream can take further items.
+    /// </summary>
+    StreamCredit = 8,
+    /// <summary>
+    /// The consumer of a stream no longer wants it.
+    /// </summary>
+    StreamCancel = 9
 }

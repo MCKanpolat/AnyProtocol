@@ -21,6 +21,7 @@ Activities are named `anyprotocol {operation}` and use `Producer` for outbound a
 | `anyprotocol.messaging.handler.duration` | `Histogram<double>` | `s` |
 | `anyprotocol.messaging.requests.active` | `UpDownCounter<long>` | `{request}` |
 | `anyprotocol.messaging.streams.active` | `UpDownCounter<long>` | `{stream}` |
+| `anyprotocol.messaging.streams.abandoned` | `Counter<long>` | `{stream}` |
 | `anyprotocol.messaging.shutdown.active` | `UpDownCounter<long>` | `{work}` |
 | `anyprotocol.messaging.shutdown.forced_cancellations` | `Counter<long>` | `{work}` |
 | `anyprotocol.transport.failures` | `Counter<long>` | `{failure}` |
@@ -120,6 +121,7 @@ RabbitMQ contributes `Ready` only while its connection, channel, and exchange ar
 | 1604 | `StreamDeliveryFailed` | `InboundMessageRouter` / Error |
 | 1605 | `ForcedShutdownCancellation` | `AnyProtocolBus` / Warning |
 | 1606 | `ReplyDiscarded` | Emulated request/reply and streaming / Warning |
+| 1607 | `StreamAbandoned` | `InboundMessageRouter` / Warning |
 | 1700 | `ZeroMqSocketLoopFailed` | `ZeroMqMessagingProtocol` / Error |
 | 1701 | `ZeroMqDecodeFailed` | `ZeroMqMessagingProtocol` / Error |
 | 1702 | `ZeroMqHandlerFailed` | `ZeroMqMessagingProtocol` / Error |

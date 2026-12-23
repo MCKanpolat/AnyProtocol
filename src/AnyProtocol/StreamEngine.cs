@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using AnyProtocol.Abstraction;
@@ -22,11 +24,15 @@ public sealed class StreamEngine : IAsyncDisposable
         Disposed
     }
 
+    // A consumer that is slow, but alive, grants credit at least this often.
+    private static readonly TimeSpan CreditInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan CancelSendTimeout = TimeSpan.FromSeconds(5);
+
     private readonly IMessagingProtocol _transport;
     private readonly IMessageEnvelopeFactory _envelopeFactory;
     private readonly ILogWriter _logger;
     private readonly int _capacity;
-    private readonly ConcurrentDictionary<string, Channel<TransportEnvelope>> _pending = new();
+    private readonly ConcurrentDictionary<string, PendingStream> _pending = new();
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
     private readonly string _replyChannel = $"{ReservedChannels.StreamPrefix}{Guid.NewGuid():N}";
@@ -37,7 +43,9 @@ public sealed class StreamEngine : IAsyncDisposable
     /// Initializes a new instance of the StreamEngine class.
     /// </summary>
     /// <param name="transport">The transport.</param>
-    /// <param name="capacity">The capacity.</param>
+    /// <param name="capacity">
+    /// How many items the consumer buffers, which is the credit the server is given.
+    /// </param>
     /// <param name="envelopeFactory">The message metadata factory.</param>
     /// <param name="logWriterFactory">The logging writer factory.</param>
     public StreamEngine(
@@ -95,14 +103,17 @@ public sealed class StreamEngine : IAsyncDisposable
         }
         var requestId = _envelopeFactory.CreateMessageId();
         headers[HeaderNames.RequestId] = requestId;
+        headers[HeaderNames.StreamCredit] = _capacity.ToString(CultureInfo.InvariantCulture);
+        // The server never sends more items than it has credit for, and one message ends the stream.
         var responses = Channel.CreateBounded<TransportEnvelope>(
-            new BoundedChannelOptions(_capacity)
+            new BoundedChannelOptions(checked(_capacity + 1))
             {
                 FullMode = BoundedChannelFullMode.Wait,
                 SingleReader = true,
                 SingleWriter = false,
                 AllowSynchronousContinuations = false
             });
+        var stream = new PendingStream(responses);
         using var operationCancellation =
             CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _lifetime.Token);
         if (timeout != Timeout.InfiniteTimeSpan)
@@ -112,7 +123,7 @@ public sealed class StreamEngine : IAsyncDisposable
 
         try
         {
-            await StartAndRegisterAsync(requestId, responses, operationCancellation.Token)
+            await StartAndRegisterAsync(requestId, stream, operationCancellation.Token)
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested)
@@ -124,6 +135,7 @@ public sealed class StreamEngine : IAsyncDisposable
             throw new TimeoutException($"Stream '{channel}' did not start within {timeout}.");
         }
 
+        var ended = false;
         try
         {
             try
@@ -147,6 +159,8 @@ public sealed class StreamEngine : IAsyncDisposable
             }
 
             long expectedSequence = 0;
+            var consumed = 0;
+            var granted = Stopwatch.GetTimestamp();
             await using var enumerator = responses.Reader
                 .ReadAllAsync(operationCancellation.Token)
                 .GetAsyncEnumerator(operationCancellation.Token);
@@ -180,6 +194,7 @@ public sealed class StreamEngine : IAsyncDisposable
                 var messageType = response.Headers.Get(
                     HeaderNames.MessageType,
                     MessageType.StreamItem);
+                ended = messageType is MessageType.StreamComplete or MessageType.Fault;
                 if (messageType == MessageType.StreamComplete)
                 {
                     yield break;
@@ -203,13 +218,36 @@ public sealed class StreamEngine : IAsyncDisposable
                 {
                     yield break;
                 }
+
+                // The consumer is back for more, so it is done with that item.
+                consumed++;
+                if (stream.ControlChannel is { } control &&
+                    (consumed >= Math.Max(1, _capacity / 2) ||
+                     Stopwatch.GetElapsedTime(granted) >= CreditInterval))
+                {
+                    await SendControlAsync(
+                            control,
+                            requestId,
+                            MessageType.StreamCredit,
+                            consumed,
+                            operationCancellation.Token)
+                        .ConfigureAwait(false);
+                    consumed = 0;
+                    granted = Stopwatch.GetTimestamp();
+                }
             }
         }
         finally
         {
             if (_pending.TryRemove(requestId, out var pending))
             {
-                pending.Writer.TryComplete();
+                pending.Items.Writer.TryComplete();
+            }
+
+            // Stops the handler of a stream that is left before its end.
+            if (!ended && stream.ControlChannel is { } control)
+            {
+                await CancelAsync(control, requestId).ConfigureAwait(false);
             }
         }
     }
@@ -233,7 +271,7 @@ public sealed class StreamEngine : IAsyncDisposable
             var disposedException = new ObjectDisposedException(nameof(StreamEngine));
             foreach (var stream in _pending.Values)
             {
-                stream.Writer.TryComplete(disposedException);
+                stream.Items.Writer.TryComplete(disposedException);
             }
 
             _pending.Clear();
@@ -255,7 +293,7 @@ public sealed class StreamEngine : IAsyncDisposable
 
     private async ValueTask StartAndRegisterAsync(
         string requestId,
-        Channel<TransportEnvelope> responses,
+        PendingStream stream,
         CancellationToken cancellationToken)
     {
         await _lifecycleLock.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -290,7 +328,7 @@ public sealed class StreamEngine : IAsyncDisposable
                 throw new InvalidOperationException($"Stream engine is {State}.");
             }
 
-            if (!_pending.TryAdd(requestId, responses))
+            if (!_pending.TryAdd(requestId, stream))
             {
                 throw new InvalidOperationException($"A stream with id '{requestId}' is already pending.");
             }
@@ -306,7 +344,8 @@ public sealed class StreamEngine : IAsyncDisposable
             State is EngineState.Disposing or EngineState.Disposed,
             this);
 
-    private async ValueTask HandleReplyAsync(
+    // Every stream of this engine shares the subscription, so it must never wait for a consumer.
+    private ValueTask HandleReplyAsync(
         TransportEnvelope envelope,
         CancellationToken cancellationToken)
     {
@@ -318,21 +357,91 @@ public sealed class StreamEngine : IAsyncDisposable
                 LogSeverity.Warning,
                 "A stream reply without a request id was dropped.",
                 null);
-            return;
+            return ValueTask.CompletedTask;
+        }
+
+        var messageType = envelope.Headers.Get(HeaderNames.MessageType, MessageType.StreamItem);
+        var control = envelope.Headers[HeaderNames.StreamControl];
+        if (control?.StartsWith(ReservedChannels.ControlPrefix, StringComparison.Ordinal) != true)
+        {
+            control = null;
         }
 
         if (!_pending.TryGetValue(requestId, out var stream))
         {
-            return;
+            // The consumer left before it knew where to cancel, or the cancellation was lost.
+            if (control is not null && messageType is MessageType.StreamOpened or MessageType.StreamItem)
+            {
+                _ = CancelAsync(control, requestId).AsTask();
+            }
+
+            return ValueTask.CompletedTask;
         }
 
+        stream.ControlChannel = control ?? stream.ControlChannel;
+        if (messageType != MessageType.StreamOpened && !stream.Items.Writer.TryWrite(envelope))
+        {
+            // Only a server that ignores its credit fills the buffer. A consumer that left has
+            // already completed the channel, and completing it again changes nothing.
+            stream.Items.Writer.TryComplete(
+                new InvalidDataException($"Stream '{requestId}' received more items than it asked for."));
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    private async ValueTask CancelAsync(string control, string requestId)
+    {
+        using var cancellation = new CancellationTokenSource(CancelSendTimeout);
         try
         {
-            await stream.Writer.WriteAsync(envelope, cancellationToken).ConfigureAwait(false);
+            await SendControlAsync(control, requestId, MessageType.StreamCancel, 0, cancellation.Token)
+                .ConfigureAwait(false);
         }
-        catch (ChannelClosedException)
+        catch (Exception exception)
         {
-            // The consumer left the stream. An exception here would ask the broker to redeliver.
+            // The server closes a stream that gets no credit, so this only takes it longer.
+            _logger.LogEvent(
+                AnyProtocolLogEvents.StreamDeliveryFailed,
+                LogSeverity.Warning,
+                "Could not cancel stream '{0}'; exception type '{1}'.",
+                exception,
+                requestId,
+                exception.GetType().FullName);
+        }
+    }
+
+    private ValueTask SendControlAsync(
+        string control,
+        string requestId,
+        MessageType messageType,
+        int credit,
+        CancellationToken cancellationToken)
+    {
+        var headers = _envelopeFactory.CreateOutboundHeaders(messageType, control, null, null, null);
+        headers[HeaderNames.RequestId] = requestId;
+        if (messageType == MessageType.StreamCredit)
+        {
+            headers[HeaderNames.StreamCredit] = credit.ToString(CultureInfo.InvariantCulture);
+        }
+
+        // Checked when the request was sent over the same transport.
+        return ((ISendTransport)_transport).SendAsync(
+            control,
+            new TransportEnvelope(headers, ReadOnlyMemory<byte>.Empty),
+            cancellationToken);
+    }
+
+    private sealed class PendingStream(Channel<TransportEnvelope> items)
+    {
+        private volatile string? _controlChannel;
+
+        public Channel<TransportEnvelope> Items { get; } = items;
+
+        public string? ControlChannel
+        {
+            get => _controlChannel;
+            set => _controlChannel = value;
         }
     }
 }

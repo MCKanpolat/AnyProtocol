@@ -518,20 +518,39 @@ public sealed class HardeningTests
     public async Task Stream_reply_of_a_departed_consumer_is_dropped_without_an_error()
     {
         var transport = new CapturingReplyTransport();
-        await using var engine = new StreamEngine(transport, capacity: 1);
+        await using var engine = new StreamEngine(transport);
         var enumerator = engine.StreamAsync("stream", EmptyEnvelope(), Timeout.InfiniteTimeSpan)
             .GetAsyncEnumerator();
         var pending = enumerator.MoveNextAsync().AsTask();
         var request = await transport.Request.Task.WaitAsync(TimeSpan.FromSeconds(2));
         await transport.ReplyAsync(request, sequence: 0);
         Assert.True(await pending.WaitAsync(TimeSpan.FromSeconds(2)));
-        await transport.ReplyAsync(request, sequence: 1);
-        var blocked = transport.ReplyAsync(request, sequence: 2).AsTask();
-        Assert.False(blocked.IsCompleted);
-
         await enumerator.DisposeAsync();
 
-        await blocked.WaitAsync(TimeSpan.FromSeconds(2));
+        await transport.ReplyAsync(request, sequence: 1).AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task Stream_reply_beyond_the_credit_ends_only_that_stream_without_waiting()
+    {
+        var transport = new CapturingReplyTransport();
+        await using var engine = new StreamEngine(transport, capacity: 1);
+        await using var enumerator = engine.StreamAsync("stream", EmptyEnvelope(), Timeout.InfiniteTimeSpan)
+            .GetAsyncEnumerator();
+        var pending = enumerator.MoveNextAsync().AsTask();
+        var request = await transport.Request.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await transport.ReplyAsync(request, sequence: 0);
+        Assert.True(await pending.WaitAsync(TimeSpan.FromSeconds(2)));
+
+        // The buffer holds the one item of credit and the message that ends a stream.
+        for (var sequence = 1; sequence <= 3; sequence++)
+        {
+            await transport.ReplyAsync(request, sequence).AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+        }
+
+        Assert.True(await enumerator.MoveNextAsync());
+        Assert.True(await enumerator.MoveNextAsync());
+        await Assert.ThrowsAsync<InvalidDataException>(async () => await enumerator.MoveNextAsync());
     }
 
     [Fact]

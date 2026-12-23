@@ -242,4 +242,14 @@ internal sealed class StreamMessageDispatcher
             measurement.Complete(outcome);
         }
     }
+
+    /// <summary>The private channel on which one instance takes the credit of its streams.</summary>
+    public string CreateControlChannel()
+        => $"{ReservedChannels.ControlPrefix}{_envelopeFactory.CreateMessageId()}";
+
+    /// <summary>The first reply of a stream, which carries where to control it.</summary>
+    public TransportEnvelope CreateOpened(TransportEnvelope request)
+        => new(
+            _envelopeFactory.CreateResponseHeaders(request.Headers, MessageType.StreamOpened),
+            ReadOnlyMemory<byte>.Empty);
 }

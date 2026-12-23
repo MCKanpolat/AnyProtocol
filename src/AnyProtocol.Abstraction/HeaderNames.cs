@@ -86,6 +86,10 @@ public static class HeaderNames
     /// its request.
     /// </summary>
     public const string RequestId = "cl-request-id";
+    /// <summary>The channel on which the server of a stream takes credit and cancellation.</summary>
+    public const string StreamControl = "cl-stream-control";
+    /// <summary>How many further stream items the consumer can take.</summary>
+    public const string StreamCredit = "cl-stream-credit";
     /// <summary>The wait in milliseconds a server asked for before the next attempt.</summary>
     public const string RetryAfter = "cl-retry-after";
     /// <summary>The payload delivery mode.</summary>

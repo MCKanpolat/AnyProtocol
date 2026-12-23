@@ -31,10 +31,22 @@ public interface IBusService
     IAsyncEnumerable<BusReply> StreamAsync(BusRequest request, CancellationToken cancellationToken);
 }
 
+/// <summary>A second contract, so that a stream can run on another channel.</summary>
+[Channel("bus-conformance-feed")]
+public interface IBusFeed
+{
+    IAsyncEnumerable<BusReply> WatchAsync(BusRequest request, CancellationToken cancellationToken);
+}
+
 /// <summary>Observes and scripts the handlers of one host.</summary>
 public sealed class BusProbe
 {
     public ConcurrentQueue<EventContext> Contexts { get; } = new();
+
+    public ConcurrentQueue<string> StartedStreams { get; } = new();
+
+    /// <summary>Holds each ended stream handler and whether its token was canceled.</summary>
+    public ConcurrentDictionary<string, bool> EndedStreams { get; } = new();
 
     /// <summary>Scripts an event delivery. Throwing fails that attempt.</summary>
     public Func<BusEvent, Task>? OnEvent { get; set; }
@@ -115,18 +127,45 @@ public sealed class BusService(BusProbe probe, IServiceProvider services) : IBus
         return new BusReply(request.Id);
     }
 
-    public async IAsyncEnumerable<BusReply> StreamAsync(
+    public IAsyncEnumerable<BusReply> StreamAsync(BusRequest request, CancellationToken cancellationToken)
+        => BusStreams.ProduceAsync(probe, request, cancellationToken);
+}
+
+public sealed class BusFeed(BusProbe probe) : IBusFeed
+{
+    public IAsyncEnumerable<BusReply> WatchAsync(BusRequest request, CancellationToken cancellationToken)
+        => BusStreams.ProduceAsync(probe, request, cancellationToken);
+}
+
+internal static class BusStreams
+{
+    /// <summary>Yields the requested items; a negative count yields nothing until canceled.</summary>
+    public static async IAsyncEnumerable<BusReply> ProduceAsync(
+        BusProbe probe,
         BusRequest request,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        for (var index = 0; index < request.Count; index++)
+        probe.StartedStreams.Enqueue(request.Id);
+        try
         {
-            if (request.DelayMilliseconds > 0)
+            if (request.Count < 0)
             {
-                await Task.Delay(request.DelayMilliseconds, cancellationToken);
+                await Task.Delay(System.Threading.Timeout.Infinite, cancellationToken);
             }
 
-            yield return new BusReply($"{request.Id}-{index}");
+            for (var index = 0; index < request.Count; index++)
+            {
+                if (request.DelayMilliseconds > 0)
+                {
+                    await Task.Delay(request.DelayMilliseconds, cancellationToken);
+                }
+
+                yield return new BusReply($"{request.Id}-{index}");
+            }
+        }
+        finally
+        {
+            probe.EndedStreams[request.Id] = cancellationToken.IsCancellationRequested;
         }
     }
 }

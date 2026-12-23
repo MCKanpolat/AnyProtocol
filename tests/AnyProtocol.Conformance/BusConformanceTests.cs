@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using AnyProtocol.Abstraction;
 using AnyProtocol.Authorization.Abstraction;
 using AnyProtocol.Configuration;
+using AnyProtocol.Logging.Abstraction;
 using AnyProtocol.Protocol.Abstraction;
 using AnyProtocol.Serializer.TextJson;
 using AnyProtocol.Storage.Abstraction;
@@ -522,6 +523,156 @@ public abstract class BusConformanceTests
         Assert.Equal(["new"], second.Probe.Handled);
     }
 
+    [SkippableFact]
+    public async Task A_stream_nobody_reads_does_not_hold_back_another()
+    {
+        await using var topology = CreateTopology(new BusTopologySettings());
+        await using var hosts = await StartStreamHostsAsync(topology);
+        await using var stalled = hosts.Client
+            .StreamAsync(new BusRequest("stalled", Count: 200), default)
+            .GetAsyncEnumerator();
+        Assert.True(await stalled.MoveNextAsync().AsTask().WaitAsync(Timeout));
+
+        var others = await ReadAllAsync(
+                hosts.Get<IBusFeed>().WatchAsync(new BusRequest("other", Count: 100), default))
+            .WaitAsync(Timeout);
+
+        Assert.Equal(100, others.Count);
+        var rest = 1;
+        while (await stalled.MoveNextAsync().AsTask().WaitAsync(Timeout))
+        {
+            rest++;
+        }
+
+        Assert.Equal(200, rest);
+    }
+
+    [SkippableFact]
+    public async Task Leaving_a_stream_stops_its_handler()
+    {
+        await using var topology = CreateTopology(new BusTopologySettings());
+        await using var hosts = await StartStreamHostsAsync(topology);
+
+        await foreach (var _ in hosts.Client.StreamAsync(new BusRequest("left", Count: 100_000), default))
+        {
+            break;
+        }
+
+        await EventuallyAsync(
+            () => hosts.Server.Probe.EndedStreams.ContainsKey("left"),
+            "the handler kept running",
+            TimeSpan.FromSeconds(2));
+        Assert.True(hosts.Server.Probe.EndedStreams["left"]);
+    }
+
+    [SkippableFact]
+    public async Task Cancelling_a_stream_before_its_first_item_stops_the_handler()
+    {
+        await using var topology = CreateTopology(new BusTopologySettings());
+        await using var hosts = await StartStreamHostsAsync(topology);
+        using var cancellation = new CancellationTokenSource();
+        var reading = ReadAllAsync(
+            hosts.Client.StreamAsync(new BusRequest("silent", Count: -1), cancellation.Token));
+        await EventuallyAsync(
+            () => hosts.Server.Probe.StartedStreams.Contains("silent"),
+            "the handler never started");
+
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => reading.WaitAsync(Timeout));
+        await EventuallyAsync(
+            () => hosts.Server.Probe.EndedStreams.ContainsKey("silent"),
+            "the handler kept running",
+            TimeSpan.FromSeconds(2));
+    }
+
+    [SkippableFact]
+    public async Task A_long_stream_arrives_whole_and_in_order()
+    {
+        await using var topology = CreateTopology(new BusTopologySettings());
+        await using var hosts = await StartStreamHostsAsync(topology, timeout: TimeSpan.FromMinutes(5));
+
+        var items = await ReadAllAsync(
+            hosts.Client.StreamAsync(new BusRequest("long", Count: 10_000), default));
+
+        Assert.Equal(
+            Enumerable.Range(0, 10_000).Select(static index => $"long-{index}"),
+            items.Select(static item => item.Id));
+    }
+
+    [SkippableFact]
+    public async Task A_stream_whose_consumer_stopped_reading_is_closed()
+    {
+        await using var topology = CreateTopology(new BusTopologySettings());
+        await using var hosts = await StartStreamHostsAsync(topology, idleTimeout: TimeSpan.FromSeconds(2));
+        await using var abandoned = hosts.Client
+            .StreamAsync(new BusRequest("abandoned", Count: 1_000), default)
+            .GetAsyncEnumerator();
+        Assert.True(await abandoned.MoveNextAsync().AsTask().WaitAsync(Timeout));
+
+        await EventuallyAsync(
+            () => hosts.Server.Probe.EndedStreams.ContainsKey("abandoned"),
+            "the handler was not stopped");
+
+        Assert.True(hosts.Server.Probe.Logs.Contains(AnyProtocolLogEvents.StreamAbandoned));
+        var fault = await Assert.ThrowsAsync<AnyProtocolFaultException>(async () =>
+        {
+            while (await abandoned.MoveNextAsync().AsTask().WaitAsync(Timeout))
+            {
+            }
+        });
+        Assert.Equal("stream_idle_timeout", fault.Fault.Code);
+    }
+
+    [SkippableFact]
+    public async Task A_slow_consumer_that_keeps_reading_gets_the_whole_stream()
+    {
+        await using var topology = CreateTopology(new BusTopologySettings());
+        await using var hosts = await StartStreamHostsAsync(
+            topology,
+            timeout: TimeSpan.FromMinutes(1),
+            idleTimeout: TimeSpan.FromSeconds(3));
+        var count = 0;
+
+        await foreach (var _ in hosts.Client.StreamAsync(new BusRequest("slow", Count: 40), default))
+        {
+            count++;
+            await Task.Delay(TimeSpan.FromMilliseconds(250));
+        }
+
+        Assert.Equal(40, count);
+    }
+
+    private Task<RpcHosts> StartStreamHostsAsync(
+        BusTopology topology,
+        TimeSpan? timeout = null,
+        TimeSpan? idleTimeout = null)
+        => RpcHosts.StartAsync(
+            topology,
+            timeout ?? Timeout,
+            configureClient: link => link.AddClient<IBusFeed>(
+                options => options.UseTransport("bus").WithTimeout(timeout ?? Timeout)),
+            configureServer: link => link.AddServer<IBusFeed, BusFeed>(options =>
+            {
+                options.UseTransport("bus");
+                if (idleTimeout is { } value)
+                {
+                    options.WithStreamIdleTimeout(value);
+                }
+            }),
+            streamIdleTimeout: idleTimeout);
+
+    private static async Task<List<BusReply>> ReadAllAsync(IAsyncEnumerable<BusReply> stream)
+    {
+        var items = new List<BusReply>();
+        await foreach (var item in stream)
+        {
+            items.Add(item);
+        }
+
+        return items;
+    }
+
     private static async Task<BusHost> StartUngroupedConsumerAsync(BusTopology topology)
     {
         var host = await BusHost.StartAsync(
@@ -630,17 +781,27 @@ public abstract class BusConformanceTests
 
         public IBusService Client => client.Get<IBusService>();
 
+        public T Get<T>() where T : notnull => client.Get<T>();
+
         public static async Task<RpcHosts> StartAsync(
             BusTopology topology,
             TimeSpan timeout,
             int retries = 1,
             bool serverHandlesEvents = false,
             Action<LinkBuilder>? configureClient = null,
-            Action<LinkBuilder>? configureServer = null)
+            Action<LinkBuilder>? configureServer = null,
+            TimeSpan? streamIdleTimeout = null)
         {
             void Server(LinkBuilder link)
             {
-                link.AddServer<IBusService, BusService>(options => options.UseTransport("bus"));
+                link.AddServer<IBusService, BusService>(options =>
+                {
+                    options.UseTransport("bus");
+                    if (streamIdleTimeout is { } value)
+                    {
+                        options.WithStreamIdleTimeout(value);
+                    }
+                });
                 if (serverHandlesEvents)
                 {
                     link.AddEventHandler<BusEvent, BusEventHandler>(
