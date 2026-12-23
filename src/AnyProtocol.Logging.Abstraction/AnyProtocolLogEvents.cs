@@ -81,6 +81,8 @@ public static class AnyProtocolLogEvents
     /// The ZeroMQ pending outbound failure value.
     /// </summary>
     public const int ZeroMqPendingOutboundFailed = 1703;
+    /// <summary>A ZeroMQ reply was dropped because its client is gone or does not keep up.</summary>
+    public const int ZeroMqReplyDropped = 1704;
     /// <summary>
     /// A transport subscription stopped consuming although nobody asked it to.
     /// </summary>

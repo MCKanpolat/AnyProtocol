@@ -98,7 +98,8 @@ The default drain timeout is 30 seconds and the forced-cancellation timeout is 5
 
 - The server binds `RouterEndpoint` and `PublisherEndpoint`; clients connect to both. Expose two TCP ports and advertise addresses clients can resolve.
 - One server instance must own a given bind endpoint. Horizontal server scaling therefore needs distinct endpoints plus external discovery/load distribution; AnyProtocol does not provide it.
-- Publisher/subscriber delivery is volatile. Subscribers joining late miss earlier messages.
+- Publisher/subscriber delivery is volatile. Subscribers joining late miss earlier messages. Replies go
+  from the router socket to the client that asked, so they do not depend on a subscription.
 - Client readiness is `Unknown`; use a separate application-level dependency check if peer reachability must gate traffic.
 - The outbound queue is bounded by `HighWatermark` and waits when full. Socket-loop failure faults pending writes and future availability.
 

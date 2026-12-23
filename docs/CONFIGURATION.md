@@ -176,9 +176,9 @@ The built producer starts with idempotence enabled and `Acks.All`; `ProducerConf
 | `PublisherEndpoint` | Required |
 | `ClientIdentity` | `null` (a random Guid is used) |
 | `HighWatermark` | 1,000 |
-| `PollInterval` | 2 milliseconds |
+| `SubscriptionQueueCapacity` | 1,000 |
 
-The high watermark must be positive and poll interval non-negative.
+The high watermark and the subscription queue capacity must be positive.
 
 ### RabbitMQ
 

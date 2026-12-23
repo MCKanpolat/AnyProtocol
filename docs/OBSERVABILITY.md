@@ -124,6 +124,7 @@ RabbitMQ contributes `Ready` only while its connection, channel, and exchange ar
 | 1701 | `ZeroMqDecodeFailed` | `ZeroMqMessagingProtocol` / Error |
 | 1702 | `ZeroMqHandlerFailed` | `ZeroMqMessagingProtocol` / Error |
 | 1703 | `ZeroMqPendingOutboundFailed` | `ZeroMqMessagingProtocol` / Error |
+| 1704 | `ZeroMqReplyDropped` | `ZeroMqMessagingProtocol` / Warning |
 | 1800 | `SubscriptionFaulted` | Kafka and RabbitMQ subscriptions / Error |
 | 1801 | `SubscriptionRestarted` | Kafka subscription / Warning |
 | 1802 | `AcknowledgementRejected` | Kafka and RabbitMQ subscriptions / Warning |

@@ -56,12 +56,6 @@ public sealed class ZeroMqProtocolOptions
     /// <value>The capacity. While a queue is full, the socket is not read; sending continues.</value>
     public int SubscriptionQueueCapacity { get; init; } = 1_000;
 
-    /// <summary>
-    /// Gets or initializes the poll interval.
-    /// </summary>
-    /// <value>The poll interval.</value>
-    public TimeSpan PollInterval { get; init; } = TimeSpan.FromMilliseconds(2);
-
     internal void Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(RouterEndpoint);
@@ -80,14 +74,6 @@ public sealed class ZeroMqProtocolOptions
                 nameof(SubscriptionQueueCapacity),
                 SubscriptionQueueCapacity,
                 "SubscriptionQueueCapacity must be greater than zero.");
-        }
-
-        if (PollInterval < TimeSpan.Zero)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(PollInterval),
-                PollInterval,
-                "PollInterval cannot be negative.");
         }
     }
 }
