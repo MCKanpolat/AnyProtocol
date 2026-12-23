@@ -10,20 +10,17 @@ namespace AnyProtocol;
 public sealed class OutboundOperationExecutor
 {
     private readonly IDependencyResolverFactory _resolverFactory;
-    private readonly IRequestAdmission _admission;
     private readonly OutboundOperationLifetime _lifetime;
     private readonly IReadOnlyList<IMessageFilter> _filters;
 
     /// <summary>Initializes an outbound operation executor.</summary>
     public OutboundOperationExecutor(
         IDependencyResolverFactory resolverFactory,
-        IRequestAdmission admission,
-        IEnumerable<IMessageFilter>? filters = null,
-        OutboundOperationLifetime? lifetime = null)
+        OutboundOperationLifetime lifetime,
+        IEnumerable<IMessageFilter>? filters = null)
     {
         _resolverFactory = resolverFactory ?? throw new ArgumentNullException(nameof(resolverFactory));
-        _admission = admission ?? throw new ArgumentNullException(nameof(admission));
-        _lifetime = lifetime ?? new OutboundOperationLifetime();
+        _lifetime = lifetime ?? throw new ArgumentNullException(nameof(lifetime));
         _filters = (filters ?? []).ToArray();
     }
 
@@ -44,7 +41,7 @@ public sealed class OutboundOperationExecutor
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(pipeline);
-        using var admission = _admission.TryEnter() ?? throw new InvalidOperationException(
+        using var admission = _lifetime.Admission.TryEnter() ?? throw new InvalidOperationException(
             "AnyProtocol is draining and cannot accept a new outbound operation.");
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
             context.CancellationToken,
@@ -66,7 +63,7 @@ public sealed class OutboundOperationExecutor
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(pipeline);
         ArgumentNullException.ThrowIfNull(operation);
-        using var admission = _admission.TryEnter() ?? throw new InvalidOperationException(
+        using var admission = _lifetime.Admission.TryEnter() ?? throw new InvalidOperationException(
             "AnyProtocol is draining and cannot accept a new outbound operation.");
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,

@@ -1,13 +1,20 @@
+using AnyProtocol.Abstraction;
+using AnyProtocol.Services;
+
 namespace AnyProtocol;
 
 /// <summary>
-/// Owns the cancellation boundary for outbound operations started during one bus run.
+/// Owns admission and cancellation of the outbound operations of one bus run. It is separate from
+/// inbound admission, so handlers that are draining can still publish and call other services.
 /// </summary>
 public sealed class OutboundOperationLifetime : IDisposable
 {
     private readonly object _gate = new();
     private CancellationTokenSource _runCancellation = new();
     private bool _disposed;
+
+    /// <summary>Gets the admission of outbound operations. It closes after inbound work ended.</summary>
+    public IRequestAdmission Admission { get; } = new RequestAdmissionCoordinator();
 
     /// <summary>
     /// Gets the cancellation token for the current bus run.
@@ -32,6 +39,8 @@ public sealed class OutboundOperationLifetime : IDisposable
             _runCancellation.Dispose();
             _runCancellation = new CancellationTokenSource();
         }
+
+        Admission.StartAccepting();
     }
 
     internal void CancelRun()

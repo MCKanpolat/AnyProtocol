@@ -77,13 +77,13 @@ Set probe timings from measured broker/channel startup behavior.
 
 The Microsoft DI package registers an `IHostedService`. On host shutdown it:
 
-1. changes bus state to `Draining` and closes the shared admission gate;
-2. stops accepting new subscription callbacks;
-3. waits for admitted handlers up to `ShutdownOptions.DrainTimeout`;
-4. cancels remaining work and waits up to `ShutdownOptions.ForcedCancellationTimeout`;
+1. changes bus state to `Draining`, closes inbound admission, and stops accepting new subscription callbacks;
+2. waits for admitted handlers, which can still publish events and call other services;
+3. closes outbound admission and waits for the outbound operations that are still running;
+4. cancels whatever remains after `ShutdownOptions.DrainTimeout`, which covers steps 2 and 3 together, and waits up to `ShutdownOptions.ForcedCancellationTimeout`;
 5. disposes subscriptions and transports, then changes state to `Stopped`.
 
-The default drain timeout is 30 seconds and the forced-cancellation timeout is 5 seconds. Configure ASP.NET Core host shutdown timeout and the Kubernetes termination grace period to exceed those bounds plus transport flush allowance. Native REST, gRPC, and MCP endpoints should share the registered `IRequestAdmission` singleton; requests rejected after drain begins must use their transport-specific retryable response (`503`/`Unavailable`/MCP retryable error).
+The default drain timeout is 30 seconds and the forced-cancellation timeout is 5 seconds. Configure ASP.NET Core host shutdown timeout and the Kubernetes termination grace period to exceed those bounds plus transport flush allowance. Native REST, gRPC, and MCP endpoints should share the registered `IRequestAdmission` singleton, which gates inbound work; outbound operations are gated by `OutboundOperationLifetime`, and a host composed by hand must give the bus and its `OutboundOperationExecutor` the same instance; requests rejected after drain begins must use their transport-specific retryable response (`503`/`Unavailable`/MCP retryable error).
 
 ## Kafka networking and scaling
 

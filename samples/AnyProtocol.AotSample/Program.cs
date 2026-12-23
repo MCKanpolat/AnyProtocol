@@ -192,12 +192,14 @@ Require(
     "MCP tool fault did not execute through the dispatcher.");
 
 var admission = new RequestAdmissionCoordinator();
+using var outboundLifetime = new OutboundOperationLifetime();
 await using var bus = new AnyProtocolBus(
     configuration,
     new TransportRegistry(
         [new KeyValuePair<ProtocolKey, IMessagingProtocol>(ProtocolKey.Default, transport)]),
     dispatcher,
-    admission);
+    admission,
+    outboundLifetime: outboundLifetime);
 await bus.StartAsync();
 var eventRegistration = configuration.EventRegistrations.Single();
 var publisher = new EventPublisher<GreetingPublished>(
@@ -205,7 +207,7 @@ var publisher = new EventPublisher<GreetingPublished>(
     serializer,
     eventRegistration.Channel,
     eventRegistration.Protocol.Value,
-    new OutboundOperationExecutor(resolverFactory, admission));
+    new OutboundOperationExecutor(resolverFactory, outboundLifetime));
 var published = new GreetingPublished(Guid.NewGuid(), "Native AOT event");
 await publisher.PublishAsync(published);
 var consumed = await eventHandler.Received.WaitAsync(TimeSpan.FromSeconds(5));

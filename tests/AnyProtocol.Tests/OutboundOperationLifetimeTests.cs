@@ -1,6 +1,5 @@
 using AnyProtocol.Abstraction;
 using AnyProtocol.DependencyInjection.Abstraction;
-using AnyProtocol.Services;
 using Xunit;
 
 namespace AnyProtocol.Tests;
@@ -10,12 +9,9 @@ public sealed class OutboundOperationLifetimeTests
     [Fact]
     public async Task Forced_run_cancellation_releases_admission_and_allows_restart()
     {
-        var admission = new RequestAdmissionCoordinator();
         using var lifetime = new OutboundOperationLifetime();
-        var executor = new OutboundOperationExecutor(
-            new EmptyResolverFactory(),
-            admission,
-            lifetime: lifetime);
+        var admission = lifetime.Admission;
+        var executor = new OutboundOperationExecutor(new EmptyResolverFactory(), lifetime);
         var context = new MessageContext(
             new MessageHeaders(),
             ReadOnlyMemory<byte>.Empty,
@@ -40,7 +36,6 @@ public sealed class OutboundOperationLifetimeTests
         Assert.True(await admission.WaitForIdleAsync(TimeSpan.FromSeconds(1)));
 
         lifetime.StartRun();
-        admission.StartAccepting();
         await executor.ExecuteAsync(
             context,
             current =>

@@ -368,7 +368,7 @@ public abstract class BusConformanceTests
         Assert.Equal(2, probe.RequestsFor("slow-once"));
     }
 
-    [SkippableFact(Skip = "Bilinen açık: PR-12")]
+    [SkippableFact]
     public async Task In_flight_handler_can_publish_during_drain()
     {
         await using var topology = CreateTopology(new BusTopologySettings());
