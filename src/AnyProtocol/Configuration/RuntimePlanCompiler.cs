@@ -105,7 +105,8 @@ internal sealed class RuntimePlanCompiler(ContractDescriptorFactory descriptorFa
         {
             ConfigurationKey = registration.ConfigurationKey,
             RequiredOrdering = registration.RequiredOrdering,
-            Delivery = registration.Delivery
+            Delivery = registration.Delivery,
+            Concurrency = registration.Concurrency
         };
 
     private static EventRegistration Snapshot(EventRegistration registration)
@@ -117,7 +118,8 @@ internal sealed class RuntimePlanCompiler(ContractDescriptorFactory descriptorFa
             registration.ConsumerGroup)
         {
             RequiredOrdering = registration.RequiredOrdering,
-            Delivery = registration.Delivery
+            Delivery = registration.Delivery,
+            Concurrency = registration.Concurrency
         };
 
     private static void RejectDuplicateClientContracts(IEnumerable<ClientRegistration> registrations)

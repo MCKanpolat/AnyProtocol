@@ -40,7 +40,9 @@ The configuration section overrides only protocol selections; serializers, trans
 | Event channel | `anyprotocol.event.{event-type-in-kebab-case}` |
 | Event consumer group | `null` |
 | Required ordering | `TransportOrdering.None` |
-| `SubscriptionOptions.MaxConcurrency` | 1 |
+| `ServerOptionsBuilder.WithConcurrency` | 8 per channel; 1 with `PerChannel` ordering |
+| `EventOptionsBuilder.WithConcurrency` | 1 per handler |
+| `SubscriptionOptions.MaxConcurrency` (transport SPI) | 1 |
 | `SubscriptionOptions.ConsumerGroup` | `null` |
 | Large payload offload | Disabled |
 
@@ -62,6 +64,28 @@ link.AddServer<IOrders, Orders>(server => server.UseProtocols(
 ```
 
 Validation is atomic: if any selected protocol is unknown or lacks a capability required by any contract method, configuration build fails and no partial endpoint set is exposed. If MCP is selected, host startup also requires `AddAnyProtocolMcp()` plus `MapAnyProtocolMcp()`, or `AddAnyProtocolMcpStdio()`; an incomplete exposure stops the host.
+
+## Concurrency
+
+`WithConcurrency` sets how many messages a subscription handles at once:
+
+```csharp
+link.AddServer<IOrders, Orders>(server => server
+    .UseProtocol(ProtocolKey.RabbitMq)
+    .WithConcurrency(16));
+link.AddEventHandler<OrderPlaced, ShipOrder>(events => events
+    .UseProtocol(ProtocolKey.Kafka)
+    .ConsumerGroup("shipping")
+    .WithConcurrency(3));
+```
+
+- A server subscribes once per channel. Contracts that share a channel must not configure
+  different values.
+- `RequireOrdering(TransportOrdering.PerChannel)` rejects a value above 1 at startup.
+- Kafka runs one consumer per unit of concurrency and never more than the topic has partitions.
+  Ordering per partition is kept.
+- Handlers above 1 run concurrently in separate scopes. Make shared state thread-safe.
+- REST, gRPC, and MCP hosts ignore the setting; the web server decides their concurrency.
 
 ## Transport options
 

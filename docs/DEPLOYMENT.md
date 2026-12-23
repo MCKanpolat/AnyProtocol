@@ -107,7 +107,7 @@ The default drain timeout is 30 seconds and the forced-cancellation timeout is 5
 - Workloads connect to AMQP `5672` or the deployment's TLS listener; management port `15672` is operational access, not an application dependency.
 - Use `amqps`, a dedicated virtual host/user, least-privilege configure/write/read patterns, and secret injection. Do not use Compose guest credentials outside local development.
 - Scale a worker pool with the same named `ConsumerGroup`; use null groups only when every replica should receive a copy.
-- Tune `PrefetchCount`, `MaxConcurrency`, and replica count together. Concurrent consumers increase throughput but remove completion ordering.
+- Tune `PrefetchCount`, `WithConcurrency`, and replica count together. Concurrent consumers increase throughput but remove completion ordering.
 - Readiness checks the connection/channel/exchange within `ReadinessTimeout`. Automatic connection and topology recovery retries at `NetworkRecoveryInterval`.
 - Set host termination grace above `ShutdownTimeout`. Subscriptions are cancelled before the publisher channel and connection close.
 - Monitor queue depth, unacknowledged messages, redeliveries, dead-letter depth, publisher confirms, disk/memory alarms, and connection churn in RabbitMQ.

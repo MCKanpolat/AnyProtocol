@@ -218,6 +218,32 @@ public sealed class KafkaProtocolTests(KafkaFixture fixture)
     }
 
     [SkippableFact]
+    public async Task Subscription_runs_no_more_consumers_than_partitions()
+    {
+        fixture.RequireKafka();
+        var prefix = $"capped-{Guid.NewGuid():N}";
+        await using var transport = fixture.CreateTransport(prefix);
+        var group = $"{prefix}.workers";
+        await using var subscription = await transport.SubscribeAsync(
+            "orders.capped",
+            static (_, _) => ValueTask.CompletedTask,
+            new SubscriptionOptions { ConsumerGroup = group, MaxConcurrency = 8 });
+        using var admin = new AdminClientBuilder(
+            new AdminClientConfig { BootstrapServers = fixture.BootstrapServers }).Build();
+
+        async Task<int> MembersAsync()
+        {
+            var described = await admin.DescribeConsumerGroupsAsync([group]);
+            return described.ConsumerGroupDescriptions[0].Members.Count;
+        }
+
+        // The default topic has three partitions.
+        await EventuallyAsync(async () => await MembersAsync() >= 3);
+        await Task.Delay(TimeSpan.FromSeconds(5));
+        Assert.Equal(3, await MembersAsync());
+    }
+
+    [SkippableFact]
     public async Task Consumer_that_fails_fatally_is_recreated()
     {
         fixture.RequireKafka();

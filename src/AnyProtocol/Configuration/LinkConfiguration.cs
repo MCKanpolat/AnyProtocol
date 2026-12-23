@@ -75,6 +75,10 @@ internal sealed class LinkDefinition
                     $"protocols {protocols}. A contract can select each native server type only once.");
             }
 
+            ValidateConcurrency(
+                registration.ContractType.FullName ?? registration.ContractType.Name,
+                registration.RequiredOrdering,
+                registration.Concurrency);
             var descriptor = descriptorFactory.CreateRuntimeCompatible(registration.ContractType);
             foreach (var protocol in registration.Protocols)
             {
@@ -155,6 +159,10 @@ internal sealed class LinkDefinition
                 registration.RequiredOrdering,
                 partitionKeys.Length == 1,
                 transport.Semantics);
+            ValidateConcurrency(
+                registration.EventType.FullName ?? registration.EventType.Name,
+                registration.RequiredOrdering,
+                registration.Concurrency);
         }
 
         var duplicateRoute = Servers
@@ -175,6 +183,47 @@ internal sealed class LinkDefinition
             throw new InvalidOperationException(
                 $"Server route '{duplicateRoute.Key.ContractName}.{duplicateRoute.Key.MethodName}' " +
                 $"is registered more than once on protocol '{duplicateRoute.Key.Protocol}'.");
+        }
+
+        ValidateChannelConcurrency(descriptorFactory);
+    }
+
+    // Methods of one channel share a subscription, so they cannot ask for different concurrency.
+    private void ValidateChannelConcurrency(ContractDescriptorFactory descriptorFactory)
+    {
+        var conflict = Servers
+            .SelectMany(
+                registration => registration.Protocols.SelectMany(
+                    protocol => descriptorFactory.CreateRuntimeCompatible(registration.ContractType).Methods
+                        .Select(method => (
+                            Protocol: protocol,
+                            method.Channel,
+                            Concurrency: ConcurrencyDefaults.Stated(
+                                registration.Concurrency,
+                                registration.RequiredOrdering)))))
+            .Where(static route => route.Concurrency is not null)
+            .GroupBy(static route => (route.Protocol, route.Channel), static route => route.Concurrency!.Value)
+            .FirstOrDefault(static group => group.Distinct().Count() > 1);
+        if (conflict is not null)
+        {
+            throw new InvalidOperationException(
+                $"Contracts sharing channel '{conflict.Key.Channel}' on protocol " +
+                $"'{conflict.Key.Protocol}' configure different concurrency values: " +
+                $"{string.Join(", ", conflict.Distinct())}. A contract that requires per-channel " +
+                "ordering counts as 1.");
+        }
+    }
+
+    private static void ValidateConcurrency(
+        string registrationName,
+        TransportOrdering required,
+        int? concurrency)
+    {
+        if (required == TransportOrdering.PerChannel && concurrency > 1)
+        {
+            throw new InvalidOperationException(
+                $"'{registrationName}' requires {required} ordering, which a concurrency of " +
+                $"{concurrency} would break.");
         }
     }
 
@@ -520,6 +569,9 @@ public sealed record ServerRegistration(
 
     /// <summary>Gets the failure policy of one-way methods.</summary>
     public DeliveryPolicy Delivery { get; init; } = new();
+
+    /// <summary>Gets the configured handler concurrency per channel, when one was set.</summary>
+    public int? Concurrency { get; init; }
 }
 
 /// <summary>
@@ -582,4 +634,7 @@ public sealed record EventRegistration(
 
     /// <summary>Gets the failure policy of this consumer.</summary>
     public DeliveryPolicy Delivery { get; init; } = new();
+
+    /// <summary>Gets the configured handler concurrency, when one was set.</summary>
+    public int? Concurrency { get; init; }
 }
