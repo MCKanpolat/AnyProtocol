@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using AnyProtocol.Logging.Abstraction;
 using AnyProtocol.Abstraction;
 using AnyProtocol.Conformance;
 using AnyProtocol.Encoder.Abstraction;
@@ -42,15 +43,6 @@ public sealed class ZeroMqMessagingProtocolTests
                     RouterEndpoint = endpoints.Router,
                     PublisherEndpoint = endpoints.Publisher,
                     HighWatermark = 0
-                }));
-        Assert.Throws<ArgumentOutOfRangeException>(
-            () => new ZeroMqMessagingProtocol(
-                new ZeroMqProtocolOptions
-                {
-                    Role = ZeroMqRole.Server,
-                    RouterEndpoint = endpoints.Router,
-                    PublisherEndpoint = endpoints.Publisher,
-                    PollInterval = TimeSpan.FromMilliseconds(-1)
                 }));
     }
 
@@ -239,7 +231,7 @@ public sealed class ZeroMqMessagingProtocolTests
     }
 
     [Fact]
-    public async Task Request_reply_uses_dealer_router_and_pub_sub_paths()
+    public async Task Request_reply_travels_between_dealer_and_router_in_both_directions()
     {
         var (server, client) = CreatePair();
         await using var serverLifetime = server;
@@ -262,8 +254,6 @@ public sealed class ZeroMqMessagingProtocolTests
             });
         await using var engine = new RequestReplyEngine(client);
 
-        // NetMQ PUB/SUB intentionally has slow-joiner semantics.
-        await Task.Delay(250);
         var response = await engine.RequestAsync(
             "echo",
             new TransportEnvelope(new MessageHeaders(), Encoding.UTF8.GetBytes("hello")),
@@ -372,6 +362,138 @@ public sealed class ZeroMqMessagingProtocolTests
             await Task.Delay(20);
         }
     }
+
+    [Fact]
+    public async Task A_reply_reaches_only_the_client_that_asked()
+    {
+        var endpoints = CreateEndpoints();
+        await using var server = CreateServer(endpoints);
+        await using var asking = CreateClient(endpoints);
+        await using var other = CreateClient(endpoints);
+        await using var responder = await server.SubscribeAsync("echo", ReplyWith(server));
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var overheard = 0;
+        var published = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var own = await asking.SubscribeAsync(
+            "replies",
+            (_, _) =>
+            {
+                answered.TrySetResult();
+                return ValueTask.CompletedTask;
+            });
+        await using var foreign = await other.SubscribeAsync(
+            "replies",
+            (_, _) =>
+            {
+                Interlocked.Increment(ref overheard);
+                return ValueTask.CompletedTask;
+            });
+        await using var events = await other.SubscribeAsync(
+            "events",
+            (_, _) =>
+            {
+                published.TrySetResult();
+                return ValueTask.CompletedTask;
+            });
+        await Task.Delay(250);
+
+        await asking.SendAsync("echo", RequestWithReplyTo("replies"));
+        await answered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        // A publication sent after the reply proves that the other client has had time to see it.
+        await server.SendAsync("events", new TransportEnvelope(new MessageHeaders(), new byte[] { 1 }));
+        await published.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(0, Volatile.Read(ref overheard));
+    }
+
+    [Fact]
+    public async Task The_first_reply_needs_no_subscription_to_have_reached_the_server()
+    {
+        var (server, client) = CreatePair();
+        await using var serverLifetime = server;
+        await using var clientLifetime = client;
+        await using var responder = await server.SubscribeAsync("echo", ReplyWith(server));
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var replies = await client.SubscribeAsync(
+            "replies",
+            (_, _) =>
+            {
+                answered.TrySetResult();
+                return ValueTask.CompletedTask;
+            });
+
+        await client.SendAsync("echo", RequestWithReplyTo("replies"));
+
+        await answered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task A_reply_to_a_client_that_is_gone_is_dropped_and_logged()
+    {
+        var endpoints = CreateEndpoints();
+        await using var server = CreateServer(endpoints);
+        var logs = new CapturingLogWriterFactory();
+        server.Attach(new TransportRuntimeContext(logs));
+        var replyTo = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var responder = await server.SubscribeAsync(
+            "echo",
+            (request, _) =>
+            {
+                replyTo.TrySetResult(request.Headers[HeaderNames.ReplyTo]!);
+                return ValueTask.CompletedTask;
+            });
+        var client = CreateClient(endpoints);
+        await client.SendAsync("echo", RequestWithReplyTo("replies"));
+        var address = await replyTo.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await client.DisposeAsync();
+
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        while (!logs.Entries.Any(static entry => entry.EventId == AnyProtocolLogEvents.ZeroMqReplyDropped))
+        {
+            Assert.True(started.Elapsed < TimeSpan.FromSeconds(5), "The dropped reply was not logged.");
+            await server.SendAsync(address, new TransportEnvelope(new MessageHeaders(), new byte[] { 1 }));
+            await Task.Delay(50);
+        }
+    }
+
+    [Theory]
+    [InlineData(1_000)]
+    [InlineData(2)]
+    public async Task A_burst_arrives_completely(int queueCapacity)
+    {
+        var endpoints = CreateEndpoints();
+        await using var server = CreateServer(endpoints, subscriptionQueueCapacity: queueCapacity);
+        await using var client = CreateClient(endpoints);
+        var count = 0;
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var subscription = await server.SubscribeAsync(
+            "burst",
+            (_, _) =>
+            {
+                if (Interlocked.Increment(ref count) == 800)
+                {
+                    completed.TrySetResult();
+                }
+
+                return ValueTask.CompletedTask;
+            });
+
+        await Task.WhenAll(Enumerable.Range(0, 800).Select(
+            index => client.SendAsync(
+                "burst",
+                new TransportEnvelope(new MessageHeaders(), new[] { (byte)index })).AsTask()));
+
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    private static TransportEnvelope RequestWithReplyTo(string channel)
+        => new(new MessageHeaders { [HeaderNames.ReplyTo] = channel }, new byte[] { 7 });
+
+    private static Func<TransportEnvelope, CancellationToken, ValueTask> ReplyWith(ZeroMqMessagingProtocol server)
+        => (request, cancellationToken) => server.SendAsync(
+            request.Headers[HeaderNames.ReplyTo]!,
+            new TransportEnvelope(new MessageHeaders(), request.Body),
+            cancellationToken);
 
     private static (ZeroMqMessagingProtocol Server, ZeroMqMessagingProtocol Client) CreatePair(
         IEnvelopeCodec? codec = null)

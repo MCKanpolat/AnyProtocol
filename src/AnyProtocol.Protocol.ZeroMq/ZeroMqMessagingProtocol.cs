@@ -19,6 +19,12 @@ public sealed class ZeroMqMessagingProtocol :
     ITransportReadiness,
     ITransportRuntimeAware
 {
+    // Marks a reply address that names the peer a request came from.
+    private const string PeerAddressPrefix = "_anyprotocol.zeromq.";
+
+    // Bounds how long one busy socket can keep the other one and the sends waiting.
+    private const int ReceiveBatchSize = 100;
+
     private readonly IEnvelopeCodec _codec;
     private volatile ILogWriter _logger =
         NullLogWriterFactory.Instance.CreateLogWriter(nameof(ZeroMqMessagingProtocol));
@@ -29,6 +35,11 @@ public sealed class ZeroMqMessagingProtocol :
     private readonly CancellationTokenSource _stopping = new();
     private readonly TaskCompletionSource _ready =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
+    // Wakes the socket loop, which alone may touch the sockets.
+    private readonly NetMQQueue<byte> _wake = new();
+    private readonly Lock _wakeGate = new();
+    private bool _wakeClosed;
+    private int _wakePending;
     private readonly Task _socketLoop;
     private int _disposed;
 
@@ -118,14 +129,23 @@ public sealed class ZeroMqMessagingProtocol :
         ArgumentNullException.ThrowIfNull(envelope);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
+        byte[]? peer = null;
+        if (_options.Role == ZeroMqRole.Server && TryReadPeerAddress(channel, out var address, out var replyChannel))
+        {
+            peer = address;
+            channel = replyChannel;
+        }
+
         var completion = new TaskCompletionSource(
             TaskCreationOptions.RunContinuationsAsynchronously);
         var message = new OutgoingMessage(
+            peer,
             channel,
             _codec.Encode(envelope).ToArray(),
             completion,
             cancellationToken);
         await _outbound.Writer.WriteAsync(message, cancellationToken).ConfigureAwait(false);
+        Wake();
         await completion.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -182,6 +202,8 @@ public sealed class ZeroMqMessagingProtocol :
 
         _outbound.Writer.TryComplete();
         _stopping.Cancel();
+        Interlocked.Exchange(ref _wakePending, 0);
+        Wake();
         await _socketLoop.ConfigureAwait(false);
 
         var subscriptions = _subscriptions.Values
@@ -222,28 +244,31 @@ public sealed class ZeroMqMessagingProtocol :
         {
             if (_options.Role == ZeroMqRole.Server)
             {
-                using var inbound = new RouterSocket();
-                using var outbound = new PublisherSocket();
-                Configure(inbound.Options);
-                Configure(outbound.Options);
-                inbound.Bind(_options.RouterEndpoint);
-                outbound.Bind(_options.PublisherEndpoint);
+                using var router = new RouterSocket();
+                using var publisher = new PublisherSocket();
+                Configure(router.Options);
+                Configure(publisher.Options);
+                // Without it a reply that cannot be delivered would vanish without a trace.
+                router.Options.RouterMandatory = true;
+                router.Bind(_options.RouterEndpoint);
+                publisher.Bind(_options.PublisherEndpoint);
                 _ready.TrySetResult();
-                Poll(outbound, inbound, frameCount: 3);
+                Poll(publisher, router, router);
             }
             else
             {
-                using var outbound = new DealerSocket();
-                using var inbound = new SubscriberSocket();
-                Configure(outbound.Options);
-                Configure(inbound.Options);
-                outbound.Options.Identity = Encoding.UTF8.GetBytes(
+                using var dealer = new DealerSocket();
+                using var subscriber = new SubscriberSocket();
+                Configure(dealer.Options);
+                Configure(subscriber.Options);
+                dealer.Options.Identity = Encoding.UTF8.GetBytes(
                     _options.ClientIdentity ?? Guid.NewGuid().ToString("N"));
-                outbound.Connect(_options.RouterEndpoint);
-                inbound.Connect(_options.PublisherEndpoint);
-                inbound.SubscribeToAnyTopic();
+                dealer.Connect(_options.RouterEndpoint);
+                subscriber.Connect(_options.PublisherEndpoint);
+                subscriber.SubscribeToAnyTopic();
                 _ready.TrySetResult();
-                Poll(outbound, inbound, frameCount: 2);
+                // Replies arrive on the dealer socket, publications on the subscriber socket.
+                Poll(dealer, null, dealer, subscriber);
             }
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
@@ -268,6 +293,13 @@ public sealed class ZeroMqMessagingProtocol :
         }
         finally
         {
+            lock (_wakeGate)
+            {
+                _wakeClosed = true;
+                _wake.Dispose();
+            }
+
+            _outbound.Writer.TryComplete();
             FailPending(new ObjectDisposedException(nameof(ZeroMqMessagingProtocol)));
         }
 
@@ -276,39 +308,96 @@ public sealed class ZeroMqMessagingProtocol :
 
     // The loop never blocks: a full send pipe or a full subscription queue must not stop the
     // other direction, or handlers waiting to reply would never free the queue.
-    private void Poll(NetMQSocket sender, NetMQSocket receiver, int frameCount)
+    private void Poll(NetMQSocket sender, RouterSocket? router, params NetMQSocket[] receivers)
     {
-        var backlog = new List<PendingDelivery>();
-        while (!_stopping.IsCancellationRequested)
+        using var poller = new NetMQPoller();
+        // Runs only while something waits for room.
+        var retry = new NetMQTimer(TimeSpan.FromMilliseconds(1)) { Enable = false };
+        var inbound = receivers.Select(static socket => new Inbound(socket)).ToArray();
+
+        void Advance()
         {
-            DrainOutbound(sender);
-            if (backlog.Count > 0)
+            if (_stopping.IsCancellationRequested)
             {
-                backlog.RemoveAll(static delivery => delivery.Target.TryEnqueue(delivery.Envelope));
-                if (backlog.Count > 0)
+                poller.Stop();
+                return;
+            }
+
+            DrainOutbound(sender, router);
+            var waiting = _unsent is not null;
+            foreach (var input in inbound.Where(static input => input.Backlog.Count > 0))
+            {
+                input.Backlog.RemoveAll(static delivery => delivery.Target.TryEnqueue(delivery.Envelope));
+                if (input.Backlog.Count == 0)
                 {
-                    // Not reading leaves the pressure to the socket's high watermark.
-                    Thread.Sleep(1);
-                    continue;
+                    poller.Add(input.Socket);
+                }
+                else
+                {
+                    waiting = true;
                 }
             }
 
-            var message = new NetMQMessage();
-            if (receiver.TryReceiveMultipartMessage(_options.PollInterval, ref message) &&
-                message.FrameCount == frameCount)
+            retry.Enable = waiting;
+        }
+
+        foreach (var input in inbound)
+        {
+            input.Socket.ReceiveReady += (_, _) =>
             {
-                // A router socket puts the identity of the peer first.
-                Dispatch(
-                    message[frameCount - 2].ConvertToString(),
-                    message[frameCount - 1].ToByteArray(),
-                    backlog);
+                var message = new NetMQMessage();
+                for (var read = 0;
+                     read < ReceiveBatchSize &&
+                     input.Backlog.Count == 0 &&
+                     input.Socket.TryReceiveMultipartMessage(ref message);
+                     read++)
+                {
+                    Receive(message, router is not null, input.Backlog);
+                }
+
+                if (input.Backlog.Count > 0)
+                {
+                    // Not reading leaves the pressure to the socket's high watermark.
+                    poller.Remove(input.Socket);
+                    retry.Enable = true;
+                }
+            };
+            poller.Add(input.Socket);
+        }
+
+        _wake.ReceiveReady += (_, _) =>
+        {
+            while (_wake.TryDequeue(out var _, TimeSpan.Zero))
+            {
             }
 
-            Thread.Yield();
+            // Cleared before draining, so that a send from now on wakes the loop again.
+            Interlocked.Exchange(ref _wakePending, 0);
+            Advance();
+        };
+        retry.Elapsed += (_, _) => Advance();
+        poller.Add(_wake);
+        poller.Add(retry);
+        poller.Run();
+    }
+
+    private void Wake()
+    {
+        if (Interlocked.Exchange(ref _wakePending, 1) != 0)
+        {
+            return;
+        }
+
+        lock (_wakeGate)
+        {
+            if (!_wakeClosed)
+            {
+                _wake.Enqueue(0);
+            }
         }
     }
 
-    private void DrainOutbound(NetMQSocket socket)
+    private void DrainOutbound(NetMQSocket socket, RouterSocket? router)
     {
         while (_unsent is not null || _outbound.Reader.TryRead(out _unsent))
         {
@@ -322,11 +411,18 @@ public sealed class ZeroMqMessagingProtocol :
                 try
                 {
                     var frames = new NetMQMessage();
-                    frames.Append(message.Channel);
-                    frames.Append(message.Frame);
-                    if (!socket.TrySendMultipartMessage(TimeSpan.Zero, frames))
+                    if (message.Peer is { } peer)
                     {
-                        return;
+                        SendToPeer(router!, peer, message);
+                    }
+                    else
+                    {
+                        frames.Append(message.Channel);
+                        frames.Append(message.Frame);
+                        if (!socket.TrySendMultipartMessage(TimeSpan.Zero, frames))
+                        {
+                            return;
+                        }
                     }
 
                     message.Completion.TrySetResult();
@@ -341,14 +437,62 @@ public sealed class ZeroMqMessagingProtocol :
         }
     }
 
-    private void Dispatch(string channel, byte[] frame, List<PendingDelivery> backlog)
+    // A reply goes to one peer. Waiting for a peer that is gone or does not read would hold back
+    // the messages to everybody else, so the reply is dropped, as at-most-once delivery allows.
+    private void SendToPeer(RouterSocket router, byte[] peer, OutgoingMessage message)
     {
+        var frames = new NetMQMessage();
+        frames.Append(peer);
+        frames.Append(message.Channel);
+        frames.Append(message.Frame);
+        string reason;
         try
         {
-            if (_subscriptions.TryGetValue(channel, out var subscriptions))
+            if (router.TrySendMultipartMessage(TimeSpan.Zero, frames))
             {
-                subscriptions.Dispatch(_codec.Decode(frame), backlog);
+                return;
             }
+
+            reason = "it does not keep up";
+        }
+        catch (HostUnreachableException)
+        {
+            reason = "it is gone";
+        }
+
+        AnyProtocolDiagnostics.RecordTransportFailure("zeromq", "reply_dropped");
+        _logger.LogEvent(
+            AnyProtocolLogEvents.ZeroMqReplyDropped,
+            LogSeverity.Warning,
+            "Dropped a ZeroMQ reply on channel '{0}' because {1}.",
+            null,
+            message.Channel,
+            reason);
+    }
+
+    private void Receive(NetMQMessage message, bool fromRouter, List<PendingDelivery> backlog)
+    {
+        // A router socket puts the identity of the peer first.
+        if (message.FrameCount != (fromRouter ? 3 : 2))
+        {
+            return;
+        }
+
+        var channel = message[message.FrameCount - 2].ConvertToString();
+        try
+        {
+            if (!_subscriptions.TryGetValue(channel, out var subscriptions))
+            {
+                return;
+            }
+
+            var envelope = _codec.Decode(message[message.FrameCount - 1].ToByteArray());
+            if (fromRouter && envelope.Headers[HeaderNames.ReplyTo] is { } replyTo)
+            {
+                envelope.Headers[HeaderNames.ReplyTo] = CreatePeerAddress(message[0].ToByteArray(), replyTo);
+            }
+
+            subscriptions.Dispatch(envelope, backlog);
         }
         catch (Exception exception)
         {
@@ -360,6 +504,24 @@ public sealed class ZeroMqMessagingProtocol :
                 exception,
                 exception.GetType().FullName);
         }
+    }
+
+    private static string CreatePeerAddress(byte[] peer, string channel)
+        => $"{PeerAddressPrefix}{Convert.ToHexString(peer)}|{channel}";
+
+    private static bool TryReadPeerAddress(string address, out byte[] peer, out string channel)
+    {
+        peer = [];
+        channel = address;
+        var separator = address.IndexOf('|', StringComparison.Ordinal);
+        if (separator < 0 || !address.StartsWith(PeerAddressPrefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        peer = Convert.FromHexString(address.AsSpan(PeerAddressPrefix.Length, separator - PeerAddressPrefix.Length));
+        channel = address[(separator + 1)..];
+        return true;
     }
 
     private void Configure(SocketOptions options)
@@ -408,7 +570,15 @@ public sealed class ZeroMqMessagingProtocol :
         }
     }
 
+    private sealed class Inbound(NetMQSocket socket)
+    {
+        public NetMQSocket Socket { get; } = socket;
+
+        public List<PendingDelivery> Backlog { get; } = [];
+    }
+
     private sealed record OutgoingMessage(
+        byte[]? Peer,
         string Channel,
         byte[] Frame,
         TaskCompletionSource Completion,

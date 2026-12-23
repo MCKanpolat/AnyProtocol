@@ -42,17 +42,21 @@ link.AddClient<IOrders>(client => client.UseProtocol(ProtocolKey.ZeroMq));
 | `ClientIdentity` | Random Guid when omitted |
 | `HighWatermark` | `1,000` |
 | `SubscriptionQueueCapacity` | `1,000` |
-| `PollInterval` | 2 milliseconds |
 
 - At-most-once delivery, volatile storage, and per-channel ordering.
 - Publish/subscribe and competing consumer groups are supported.
-- Request/reply and streaming are AnyProtocol emulations.
+- Request/reply and streaming are AnyProtocol emulations. Requests travel from the client's dealer
+  socket to the server's router socket, and the server answers the same way, to the one client that
+  asked. Only publications use the publisher and subscriber sockets.
+- To route a reply, the server rewrites the `cl-reply-to` header of an inbound request so that it
+  names the peer. Treat the header as an opaque address.
 - There is no broker persistence, delivery acknowledgement, built-in reconnect state store, or non-destructive client readiness probe.
 - Local subscription queues are bounded. While one is full the transport stops reading its socket,
   so pressure reaches ZeroMQ's own high watermark, while replies and other sends keep flowing. Size
   `SubscriptionQueueCapacity` with handler latency and payload size in mind.
 - A send waits, without blocking the socket loop, while the client's send pipe is full. The server's
   publisher socket drops messages for a subscriber above `HighWatermark`, which is consistent with
-  at-most-once delivery.
+  at-most-once delivery. A reply to a client that is gone or does not keep up is dropped too, and
+  reported with event `1704` and a transport failure metric with stage `reply_dropped`.
 
 See [Deployment](DEPLOYMENT.md) for endpoint and scaling guidance.
