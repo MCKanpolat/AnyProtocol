@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text;
 using System.Threading.Channels;
 using AnyProtocol.Abstraction;
@@ -24,6 +25,8 @@ public sealed class ZeroMqMessagingProtocol :
 
     // Bounds how long one busy socket can keep the other one and the sends waiting.
     private const int ReceiveBatchSize = 100;
+
+    private static readonly TimeSpan BindTimeout = TimeSpan.FromSeconds(1);
 
     private readonly IEnvelopeCodec _codec;
     private volatile ILogWriter _logger =
@@ -250,8 +253,8 @@ public sealed class ZeroMqMessagingProtocol :
                 Configure(publisher.Options);
                 // Without it a reply that cannot be delivered would vanish without a trace.
                 router.Options.RouterMandatory = true;
-                router.Bind(_options.RouterEndpoint);
-                publisher.Bind(_options.PublisherEndpoint);
+                Bind(router, _options.RouterEndpoint);
+                Bind(publisher, _options.PublisherEndpoint);
                 _ready.TrySetResult();
                 Poll(publisher, router, router);
             }
@@ -522,6 +525,25 @@ public sealed class ZeroMqMessagingProtocol :
         peer = Convert.FromHexString(address.AsSpan(PeerAddressPrefix.Length, separator - PeerAddressPrefix.Length));
         channel = address[(separator + 1)..];
         return true;
+    }
+
+    // NetMQ closes the port of a disposed socket on its own thread, so a server that is restarted
+    // at once can still find its endpoint taken for a moment.
+    private static void Bind(NetMQSocket socket, string endpoint)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            try
+            {
+                socket.Bind(endpoint);
+                return;
+            }
+            catch (AddressAlreadyInUseException) when (Stopwatch.GetElapsedTime(started) < BindTimeout)
+            {
+                Thread.Sleep(10);
+            }
+        }
     }
 
     private void Configure(SocketOptions options)
