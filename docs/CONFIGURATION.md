@@ -49,7 +49,7 @@ The configuration section overrides only protocol selections; serializers, trans
 | `SubscriptionOptions.ConsumerGroup` | `null` |
 | Large payload offload | Disabled |
 
-`UseSerializer` and every referenced transport are required. Protocol keys are case-insensitive and duplicates fail configuration. String-based `UseTransport` and `AddTransport` overloads remain available for compatibility.
+`UseSerializer` and every referenced transport are required. Protocol keys are case-insensitive and duplicates fail configuration. `UseTransport` and `AddTransport` also accept a plain string name.
 
 Large payload offload is enabled only with `UseLargePayloadOffload`. It requires a named
 `ILargePayloadStore`, positive `MaxInlinePayloadBytes` and `TimeToLive`, and a
@@ -409,7 +409,7 @@ the built-in registry is intended for local composition and tests.
 
 ## Lifecycle
 
-`AddAnyProtocol` registers `AnyProtocolHostedService`. Host startup calls `IAnyProtocolBus.StartAsync`; shutdown calls `StopAsync`. Startup subscribes event and emulated-server routes before changing the state to `Started`. Failure rolls back created subscriptions and throws an `AggregateException`. Shutdown cancels the bus run token and disposes subscriptions; disposal additionally disposes transports.
+`AddAnyProtocol` registers `AnyProtocolHostedService`. Host startup calls `IAnyProtocolBus.StartAsync`; shutdown calls `StopAsync`. Startup subscribes event and emulated-server routes before changing the state to `Started`. Failure rolls back created subscriptions and throws an `AggregateException`. Shutdown first stops taking messages, lets admitted handlers finish within `ShutdownOptions.DrainTimeout`, cancels what is left, and then disposes subscriptions; disposal additionally disposes transports. [Graceful shutdown](DEPLOYMENT.md#graceful-shutdown) lists the steps.
 
 ## Environment example
 

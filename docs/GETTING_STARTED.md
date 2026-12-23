@@ -63,7 +63,7 @@ builder.Services.AddAnyProtocol(
 
 The JSON value wins over the code default. Invalid or unknown entries stop registration instead of being ignored.
 
-`ProtocolKey.Create("orders-rest")` creates a custom key when an application needs a third-party protocol or multiple configured instances. String-based `UseTransport` and `AddTransport` overloads remain available for compatibility.
+`ProtocolKey.Create("orders-rest")` creates a custom key when an application needs a third-party protocol or multiple configured instances. `UseTransport` and `AddTransport` also accept a plain string name.
 
 Configuration build fails if any selected protocol is missing or cannot support every operation in the contract. A contract also cannot select two REST server keys or two gRPC server keys because their native routes would be ambiguous. MCP is an explicit server protocol selection, exposes only `[McpTool]` methods, and host startup fails if its HTTP endpoint is not mapped or its adapter is not registered.
 

@@ -22,6 +22,50 @@ partitioning, native hosting, generated metadata, and serializer requirements ar
 the bus starts. Microsoft DI adds startup gates for protected routes, inbox store registrations, and
 native host exposure before `AnyProtocolHostedService` starts subscriptions.
 
+## Who decides about a failed message
+
+The core decides, the transport carries it out. The handler contract between them has two outcomes:
+return acknowledges, throw does not.
+
+```mermaid
+flowchart TD
+    M["Transport receives a message"] --> A{"Inbound admission"}
+    A -- closed --> N["Not acknowledged: the broker delivers it again"]
+    A -- open --> E["Delivery policy"]
+    E --> I{"Inbox, when configured"}
+    I -- completed --> ACK["Acknowledged"]
+    I -- leased elsewhere --> W["Wait for the lease"] --> I
+    I -- acquired or none --> H["Handler in a new scope"]
+    H -- succeeded --> ACK
+    H -- "transient, attempts left" --> B["Backoff"] --> E
+    H -- "permanent or exhausted" --> DLQ["Dead-letter write"]
+    DLQ -- confirmed --> ACK
+    DLQ -- failed --> N
+    H -- "canceled by shutdown" --> N
+```
+
+A request has a caller to answer, so a failed request is answered with a fault and not retried by
+the server.
+
+## Invariants
+
+1. A message is acknowledged only when its handler succeeded, its inbox record is completed, or its
+   dead-letter write is confirmed.
+2. A subscription that stops without being asked is visible in the log, in the metrics, and in
+   readiness.
+3. A failing or slow handler does not stop another subscription, another consumer group, or a
+   transport's receive loop.
+4. On shutdown inbound work stops first, running work finishes next, and the outbound side closes last.
+5. The application's correlation id is carried and never used to match a reply.
+6. A transport neither retries nor dead-letters on its own.
+
+## Stream flow control
+
+gRPC streams natively. Every other transport emulates streams: the client grants credit, the server
+sends only what it was granted, and a private control channel carries new credit and cancellation
+back to the instance that serves the stream. One slow or vanished consumer therefore costs its own
+stream and nothing else. See [streaming](TRANSPORT_SEMANTICS.md#streaming-and-backpressure).
+
 ## Package boundaries
 
 The solution contains 29 source projects.
@@ -57,7 +101,8 @@ Adapters that depend on .NET 10 hosting or third-party runtime surfaces continue
   built-in JSON Schema checker applies conservative backward, forward, and full object-shape rules.
 - Shared transport conformance tests cover send/subscribe, fan-out, competing consumers,
   cancellation, readiness, headers, bodies, and declared semantics for InMemory, Kafka, and
-  RabbitMQ. Native REST/gRPC and role-oriented ZeroMQ retain operation-specific suites.
+  RabbitMQ; bus conformance tests run InMemory, Kafka, RabbitMQ, and ZeroMQ behind
+  `AddAnyProtocol`. Native REST and gRPC, and role-oriented ZeroMQ, also have their own suites.
 - Packable projects run .NET package validation. Historical API baseline comparison is intentionally
   disabled while breaking changes are allowed.
 

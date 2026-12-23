@@ -94,3 +94,26 @@ before the exception reached it. Redeliver after a short growing delay. A durabl
 supports dead-lettering implements `IDeadLetterTransport`; when it cannot write there, it throws
 `DeadLetterUnavailableException`, and a delivery that receives it must stop consuming and report
 `NotReady` through `ITransportReadiness`.
+
+## Invariants
+
+A transport must keep these, whatever its broker does:
+
+1. A message is acknowledged only when its handler returned.
+2. A subscription that stops without being asked is visible in the log, in the metrics, and in readiness.
+3. A failing or slow handler does not stop another subscription, another consumer group, or a shared
+   socket or receive loop. Replies keep flowing while an inbound queue is full.
+4. Quiescing stops inbound delivery first; sends keep working until the transport is disposed.
+5. The application's correlation id is carried and never used to match a reply.
+6. The transport neither retries nor dead-letters on its own.
+
+## Bus conformance tests
+
+`tests/AnyProtocol.Conformance` holds two suites. `TransportConformanceTests` drives the transport
+alone. `BusConformanceTests` runs it behind `AddAnyProtocol`, where the delivery policy, dead-letter
+writes, inbox, concurrency, deadlines, drain, and stream flow control meet the transport; most
+failures of the invariants only show up there. Derive from both. For the bus suite, return a
+`BusTopology` that creates the server and client transports and says what the transport supports
+(`SeparateClientHost`, `SupportsIndependentServices`, `HasDeadLetter`); override `Timeout` and
+`LongHandlerDuration` to fit the broker. A scenario the transport cannot express is skipped by the
+suite itself, not by the derived class.

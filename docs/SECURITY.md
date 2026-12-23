@@ -113,7 +113,7 @@ Never send `cl-auth-token` over plaintext or an untrusted broker/network. AnyPro
 ## Threat-oriented deployment checklist
 
 - Enforce TLS and authenticated peers at every network boundary.
-- Validate tokens and permissions server-side; install `AuthorizationFilter` for every protected contract.
+- Validate tokens and permissions server-side; mark every protected method `[RequirePermission]` and register an `IAuthorizationProvider`.
 - Protect REST, gRPC, health, and MCP endpoints with deliberate routing and network policy.
 - Configure Kafka SASL/TLS, ACLs, replication, retention, and dead-letter access; disable automatic topic creation where required.
 - Configure RabbitMQ TLS, a dedicated virtual host/user, least privilege, queue limits, and DLQ access; do not expose the management UI publicly.
@@ -122,7 +122,7 @@ Never send `cl-auth-token` over plaintext or an untrusted broker/network. AnyPro
   explicitly, then cap payload/request sizes in hosts and brokers. See
   [validation configuration](CONFIGURATION.md#validation-error-handling-and-message-metadata).
 - Bound inline, stored, and total-stream payload sizes; alert on storage failures and integrity faults.
-- Keep retries limited to truly idempotent handlers and configure a durable inbox for at-least-once one-way delivery.
+- A client retries only `[Idempotent]` methods, but the delivery policy retries every one-way handler: make those idempotent or configure a durable inbox.
 - Use generated `JsonSerializerContext` metadata for Native AOT and avoid permissive polymorphic deserialization.
 - Bound shutdown and operation timeouts; alert on faults, retries, dead letters, and readiness loss.
 - Review exporter and third-party instrumentation settings for header, query-string, payload, and exception leakage.

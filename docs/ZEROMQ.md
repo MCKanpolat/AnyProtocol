@@ -59,4 +59,8 @@ link.AddClient<IOrders>(client => client.UseProtocol(ProtocolKey.ZeroMq));
   at-most-once delivery. A reply to a client that is gone or does not keep up is dropped too, and
   reported with event `1704` and a transport failure metric with stage `reply_dropped`.
 
+## Version compatibility
+
+The wire format and the socket used for each kind of message are not versioned or negotiated. Run the same AnyProtocol version on both ends, and replace servers and clients together.
+
 See [Deployment](DEPLOYMENT.md) for endpoint and scaling guidance.

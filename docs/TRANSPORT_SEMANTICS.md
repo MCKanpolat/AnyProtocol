@@ -30,6 +30,10 @@ There is no exactly-once application guarantee.
 
 One owner decides. A transport acknowledges a delivery when its handler returns and leaves it unacknowledged when the handler throws; it never retries or dead-letters by itself. The bus applies the [delivery policy](CONFIGURATION.md#delivery-policy-of-one-way-messages) to one-way messages and answers failed requests with a fault. A subscription that stops without being asked is logged, counted in `anyprotocol.transport.failures`, and reported as `NotReady`.
 
+## Shutdown and drain
+
+Inbound work stops first, running handlers finish next, and the outbound side closes last. Until then a draining handler can still publish events and call other services, and a running stream still receives its credit. What has not finished after `ShutdownOptions.DrainTimeout` is canceled; a canceled delivery is not acknowledged, so a durable transport delivers it again. A message waiting in a delivery backoff or for another owner's inbox lease is given back at once. [Graceful shutdown](DEPLOYMENT.md#graceful-shutdown) lists the steps and timeouts.
+
 ## Fan-out and competing consumers
 
 InMemory and ZeroMQ deliver ungrouped subscriptions to every subscriber. Subscribers with the same non-null `ConsumerGroup` compete, with one group member selected per message.
