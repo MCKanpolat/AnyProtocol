@@ -989,6 +989,7 @@ public sealed class HardeningTests
                 new MessageHeaders
                 {
                     [HeaderNames.CorrelationId] = envelope.Headers[HeaderNames.CorrelationId],
+                    [HeaderNames.RequestId] = envelope.Headers[HeaderNames.RequestId],
                     [HeaderNames.MessageType] = MessageType.Response.ToString()
                 },
                 ReadOnlyMemory<byte>.Empty);
@@ -1034,6 +1035,7 @@ public sealed class HardeningTests
                     new MessageHeaders
                     {
                         [HeaderNames.CorrelationId] = request.Headers[HeaderNames.CorrelationId],
+                        [HeaderNames.RequestId] = request.Headers[HeaderNames.RequestId],
                         [HeaderNames.MessageType] = nameof(MessageType.StreamItem),
                         [HeaderNames.StreamSequence] = sequence.ToString()
                     },

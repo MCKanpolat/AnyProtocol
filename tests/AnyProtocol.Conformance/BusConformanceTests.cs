@@ -386,7 +386,7 @@ public abstract class BusConformanceTests
         Assert.Null(failure);
     }
 
-    [SkippableFact(Skip = "Bilinen açık: PR-13")]
+    [SkippableFact]
     public async Task Shared_correlation_id_supports_concurrent_calls()
     {
         await using var topology = CreateTopology(new BusTopologySettings());

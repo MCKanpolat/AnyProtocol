@@ -42,7 +42,7 @@ REST and gRPC server transports dispatch mapped requests and do not expose subsc
 
 ## Request/reply
 
-REST and gRPC implement `IRequestReplyTransport`; gRPC also implements `IStreamingTransport`. InMemory, Kafka, RabbitMQ, and ZeroMQ emulate request/reply using a unique `_anyprotocol.reply.*` subscription and correlation headers. A positive client timeout defaults to 30 seconds.
+REST and gRPC implement `IRequestReplyTransport`; gRPC also implements `IStreamingTransport`. InMemory, Kafka, RabbitMQ, and ZeroMQ emulate request/reply using a unique `_anyprotocol.reply.*` subscription. Each attempt carries its own `cl-request-id`, which the reply copies and which alone matches the two; `cl-correlation-id` belongs to the application and is only carried, so concurrent calls may share it. A positive client timeout defaults to 30 seconds.
 
 Kafka reply topics default to five-minute retention. The other emulated transports have no durable reply storage.
 

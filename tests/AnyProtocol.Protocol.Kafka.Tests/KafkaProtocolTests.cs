@@ -35,6 +35,7 @@ public sealed class KafkaProtocolTests(KafkaFixture fixture)
                 var responseHeaders = new MessageHeaders
                 {
                     [HeaderNames.CorrelationId] = request.Headers[HeaderNames.CorrelationId],
+                    [HeaderNames.RequestId] = request.Headers[HeaderNames.RequestId],
                     [HeaderNames.MessageType] = MessageType.Response.ToString()
                 };
                 await server.SendAsync(

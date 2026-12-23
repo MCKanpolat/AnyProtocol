@@ -103,6 +103,11 @@ public sealed class DefaultMessageEnvelopeFactory : IMessageEnvelopeFactory
             [HeaderNames.ContentType] = requestHeaders[HeaderNames.ContentType] ?? DefaultContentType,
             [HeaderNames.SentAt] = GetUtcNow().ToString("O", CultureInfo.InvariantCulture)
         };
+        if (requestHeaders[HeaderNames.RequestId] is { } requestId)
+        {
+            headers[HeaderNames.RequestId] = requestId;
+        }
+
         return headers;
     }
 }

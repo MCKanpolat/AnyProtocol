@@ -23,6 +23,7 @@ public sealed class RabbitMqEngineTests(RabbitMqFixture fixture)
                 var headers = new MessageHeaders
                 {
                     [HeaderNames.CorrelationId] = request.Headers[HeaderNames.CorrelationId],
+                    [HeaderNames.RequestId] = request.Headers[HeaderNames.RequestId],
                     [HeaderNames.MessageType] = MessageType.Response.ToString()
                 };
                 await server.SendAsync(
@@ -96,6 +97,7 @@ public sealed class RabbitMqEngineTests(RabbitMqFixture fixture)
         var headers = new MessageHeaders
         {
             [HeaderNames.CorrelationId] = request.Headers[HeaderNames.CorrelationId],
+            [HeaderNames.RequestId] = request.Headers[HeaderNames.RequestId],
             [HeaderNames.MessageType] = messageType.ToString(),
             [HeaderNames.StreamSequence] = sequence.ToString(System.Globalization.CultureInfo.InvariantCulture)
         };

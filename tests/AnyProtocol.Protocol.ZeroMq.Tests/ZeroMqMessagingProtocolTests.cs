@@ -252,6 +252,7 @@ public sealed class ZeroMqMessagingProtocolTests
                 {
                     [HeaderNames.MessageId] = Guid.NewGuid().ToString("N"),
                     [HeaderNames.CorrelationId] = request.Headers[HeaderNames.MessageId],
+                    [HeaderNames.RequestId] = request.Headers[HeaderNames.RequestId],
                     [HeaderNames.MessageType] = MessageType.Response.ToString()
                 };
                 await server.SendAsync(

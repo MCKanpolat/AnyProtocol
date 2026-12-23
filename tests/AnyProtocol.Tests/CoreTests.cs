@@ -228,12 +228,12 @@ public sealed class CoreTests
             TransportEnvelope envelope,
             CancellationToken cancellationToken = default)
         {
-            var correlationId = envelope.Headers[HeaderNames.CorrelationId];
+            var requestId = envelope.Headers[HeaderNames.RequestId];
             await _replyHandler!(
-                CreateItem(correlationId, 0),
+                CreateItem(requestId, 0),
                 cancellationToken);
             await _replyHandler(
-                CreateItem(correlationId, 2),
+                CreateItem(requestId, 2),
                 cancellationToken);
         }
 
@@ -249,11 +249,11 @@ public sealed class CoreTests
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-        private static TransportEnvelope CreateItem(string? correlationId, long sequence)
+        private static TransportEnvelope CreateItem(string? requestId, long sequence)
             => new(
                 new MessageHeaders
                 {
-                    [HeaderNames.CorrelationId] = correlationId,
+                    [HeaderNames.RequestId] = requestId,
                     [HeaderNames.MessageType] = MessageType.StreamItem.ToString(),
                     [HeaderNames.StreamSequence] = sequence.ToString()
                 },

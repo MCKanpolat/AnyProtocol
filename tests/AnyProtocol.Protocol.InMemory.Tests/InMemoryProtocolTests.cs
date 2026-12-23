@@ -164,6 +164,7 @@ public sealed class InMemoryRequestReplyTests
                 var responseHeaders = new MessageHeaders
                 {
                     [HeaderNames.CorrelationId] = request.Headers[HeaderNames.CorrelationId],
+                    [HeaderNames.RequestId] = request.Headers[HeaderNames.RequestId],
                     [HeaderNames.MessageType] = MessageType.Response.ToString()
                 };
                 await transport.SendAsync(
@@ -193,6 +194,7 @@ public sealed class InMemoryRequestReplyTests
                 var responseHeaders = new MessageHeaders
                 {
                     [HeaderNames.CorrelationId] = request.Headers[HeaderNames.CorrelationId],
+                    [HeaderNames.RequestId] = request.Headers[HeaderNames.RequestId],
                     [HeaderNames.MessageType] = MessageType.Response.ToString()
                 };
                 await transport.SendAsync(
@@ -233,6 +235,7 @@ public sealed class InMemoryRequestReplyTests
                 var responseHeaders = new MessageHeaders
                 {
                     [HeaderNames.CorrelationId] = request.Headers[HeaderNames.CorrelationId],
+                    [HeaderNames.RequestId] = request.Headers[HeaderNames.RequestId],
                     [HeaderNames.MessageType] = MessageType.Fault.ToString()
                 };
                 await transport.SendAsync(
